@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Cabin builder</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body class="builder-page">
+    <div class="builder">
+      <aside class="builder-tray" aria-label="Pieces">
+        <div class="builder-tray-bar">
+          <h1>Pieces</h1>
+          <button type="button" id="builder-keys-open">Keys</button>
+          <button type="button" id="builder-tray-toggle" aria-expanded="true">Hide</button>
+        </div>
+        <div class="builder-actions builder-actions-1">
+          <button type="button" id="builder-blank">New blank yard</button>
+        </div>
+        <label class="builder-label" for="builder-clear-choice">Clear by type</label>
+        <select id="builder-clear-choice"></select>
+        <div class="builder-actions builder-actions-1">
+          <button type="button" id="builder-clear">Clear these</button>
+        </div>
+        <div class="builder-actions">
+          <button type="button" id="builder-remove-cabin">Remove cabin</button>
+          <button type="button" id="builder-restore-cabin">Restore cabin</button>
+        </div>
+        <h2 class="builder-label">Ground</h2>
+        <div id="builder-ground"></div>
+        <div class="builder-actions builder-actions-3">
+          <button type="button" id="builder-snap" class="is-on" aria-pressed="true">Grid snap</button>
+          <button type="button" id="builder-turn-15" aria-pressed="false">Turn 15°</button>
+          <button type="button" id="builder-turn-90" class="is-on" aria-pressed="true">Turn 90°</button>
+        </div>
+        <div class="builder-actions">
+          <button type="button" id="builder-night" aria-pressed="false">Night</button>
+        </div>
+        <div class="builder-actions builder-actions-3">
+          <button type="button" id="builder-move" class="is-on" aria-pressed="true">Move</button>
+          <button type="button" id="builder-rotate" aria-pressed="false">Rotate</button>
+          <button type="button" id="builder-scale" aria-pressed="false">Scale</button>
+        </div>
+        <div class="builder-actions">
+          <button type="button" id="builder-scatter" aria-pressed="false">Scatter</button>
+        </div>
+        <div class="builder-actions builder-actions-3">
+          <button type="button" id="builder-walk" aria-pressed="false">Walk</button>
+          <button type="button" id="builder-fly" aria-pressed="false">Fly</button>
+          <button type="button" id="builder-focus">Look at selection</button>
+        </div>
+        <label class="builder-label" for="builder-size">Brush size</label>
+        <input id="builder-size" class="builder-slider" type="range" min="0.5" max="6" step="0.5" value="2" />
+        <label class="builder-label" for="builder-strength">Strength</label>
+        <input id="builder-strength" class="builder-slider" type="range" min="0.05" max="1" step="0.05" value="0.2" />
+        <label class="builder-label" for="builder-water-level">Water level</label>
+        <input id="builder-water-level" class="builder-slider" type="range" min="-2" max="2" step="0.05" value="0" />
+        <label class="builder-find" for="builder-find">Find a piece</label>
+        <input id="builder-find" type="search" placeholder="Tree, rock, barrel" autocomplete="off" />
+        <div id="builder-packs"></div>
+        <h2 class="builder-label">Recent</h2>
+        <div id="builder-recent"></div>
+        <div id="builder-filters"></div>
+        <div id="builder-pieces"></div>
+        <div class="builder-actions">
+          <button type="button" id="builder-save">Save</button>
+          <button type="button" id="builder-load">Load</button>
+        </div>
+        <div class="builder-actions builder-actions-4">
+          <button type="button" data-save-slot="0">Keep 1</button>
+          <button type="button" data-save-slot="1">Keep 2</button>
+          <button type="button" data-save-slot="2">Keep 3</button>
+          <button type="button" data-save-slot="3">Keep 4</button>
+        </div>
+        <div class="builder-actions builder-actions-4">
+          <button type="button" data-open-slot="0">Open 1</button>
+          <button type="button" data-open-slot="1">Open 2</button>
+          <button type="button" data-open-slot="2">Open 3</button>
+          <button type="button" data-open-slot="3">Open 4</button>
+        </div>
+        <div class="builder-actions builder-actions-3">
+          <button type="button" id="builder-export">Export</button>
+          <button type="button" id="builder-import-open">Import</button>
+          <button type="button" id="builder-autosave">Open autosave</button>
+        </div>
+        <div id="builder-named"></div>
+        <input id="builder-import" type="file" accept="application/json,.json" hidden />
+        <p id="builder-note" class="builder-note" aria-live="polite"></p>
+        <ul id="builder-help" class="builder-help">
+          <li>Click a tile to pick it. The next click places one, then the pick clears. Click that tile again, or press Escape, to un-pick it.</li>
+          <li>Click a placed build to select it. Empty ground clears the selection. It sits on the ground. The move, rotate, and scale handles edit it, and 1, 2, and 3 switch those handles. R turns it by 15° or 90°. T cycles snap through the full grid, half, quarter, and off. Hold Shift while dragging a move arrow to ignore snap. Delete removes it. Click the cabin, then Delete or Remove cabin hides the whole cabin. Restore cabin brings it back. The yard file stays until you save. Ctrl+Z undoes. Ctrl+Y or Ctrl+Shift+Z redoes.</li>
+          <li>Raise, Lower, Smooth, and Flatten change the ground. Brush size and strength sit under the tools. Grass, Dirt, Stone, Snow, and Path color it. Water digs a river or a lake at the water level.</li>
+          <li>Right-drag looks around. Middle-drag, or dragging empty ground, slides the view. Wheel down comes closer and wheel up moves away, toward the cursor. WASD still walks. Press ? for every key.</li>
+          <li>Shift-click selects more than one. Ctrl+C copies the selection and Ctrl+V pastes it. Ctrl+D duplicates it. Scatter paints the chosen piece with a random turn and size.</li>
+          <li>Save keeps the yard for the cabin. Load brings that yard back. New blank yard asks first, keeps a backup, then offers a flat clean slate or mountains around the edge. Clear these removes trees, walls, one kind, or one pack. Keep and Open use four slots, and the yard autosaves. Export and Import move a layout file.</li>
+        </ul>
+        <div id="builder-tray-resize" class="builder-tray-resize" title="Drag to resize"></div>
+      </aside>
+      <canvas id="builder-view" class="builder-view" aria-label="Cabin builder"></canvas>
+    </div>
+    <aside id="builder-keys" class="builder-keys-sheet" aria-label="Keys">
+      <div class="builder-keys-bar">
+        <h2 id="builder-keys-title">Keys</h2>
+        <button type="button" id="builder-keys-toggle" aria-expanded="true">Hide</button>
+      </div>
+      <ul id="builder-keys-list"></ul>
+    </aside>
+    <div id="builder-blank-ask" class="builder-keys" hidden>
+      <div class="builder-keys-card" role="dialog" aria-labelledby="builder-blank-title">
+        <h2 id="builder-blank-title">New blank yard</h2>
+        <p>This keeps a backup, then replaces the yard. Clean slate is flat. Mountains raise a ring around the edge, and you can still shape them. You can undo, or open the backup. The yard file stays as it is until you save.</p>
+        <div class="builder-actions">
+          <button type="button" id="builder-blank-yes">Clean slate</button>
+          <button type="button" id="builder-blank-mountains">Mountains</button>
+          <button type="button" id="builder-blank-no">Keep this yard</button>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/builder.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,66 @@
+{
+  "spreads": [
+    {
+      "pageCount": 4,
+      "sheets": [
+        {
+          "index": 0,
+          "front": { "left": 4, "right": 1 },
+          "back": { "left": 2, "right": 3 }
+        }
+      ]
+    },
+    {
+      "pageCount": 8,
+      "sheets": [
+        {
+          "index": 0,
+          "front": { "left": 8, "right": 1 },
+          "back": { "left": 2, "right": 7 }
+        },
+        {
+          "index": 1,
+          "front": { "left": 6, "right": 3 },
+          "back": { "left": 4, "right": 5 }
+        }
+      ]
+    },
+    {
+      "pageCount": 16,
+      "sheets": [
+        {
+          "index": 0,
+          "front": { "left": 16, "right": 1 },
+          "back": { "left": 2, "right": 15 }
+        },
+        {
+          "index": 1,
+          "front": { "left": 14, "right": 3 },
+          "back": { "left": 4, "right": 13 }
+        },
+        {
+          "index": 2,
+          "front": { "left": 12, "right": 5 },
+          "back": { "left": 6, "right": 11 }
+        },
+        {
+          "index": 3,
+          "front": { "left": 10, "right": 7 },
+          "back": { "left": 8, "right": 9 }
+        }
+      ]
+    }
+  ],
+  "creep": [
+    {
+      "pageCount": 16,
+      "thicknessMm": 0.10,
+      "shiftsMm": [0, 0.10, 0.20, 0.30]
+    },
+    {
+      "pageCount": 16,
+      "thicknessMm": 0.20,
+      "shiftsMm": [0, 0.20, 0.40, 0.60]
+    }
+  ]
+}

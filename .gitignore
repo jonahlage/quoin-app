@@ -1,0 +1,10 @@
+bin/
+obj/
+node_modules/
+dist/
+test-results/
+playwright-report/
+api/data/
+.env
+
+api/data-e2e/
