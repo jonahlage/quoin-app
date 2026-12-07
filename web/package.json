@@ -1,0 +1,22 @@
+{
+  "name": "quoin-web",
+  "private": true,
+  "version": "0.0.1",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "node --experimental-strip-types --test test/imposition.test.ts test/reader.test.ts test/hall-frame.test.ts test/shelf-layout.test.ts test/carry-shot.test.ts test/scroll-flow.test.ts test/vault.test.ts test/document.test.ts test/proxy.test.ts test/send-shot.test.ts test/seal-roll.test.ts test/ambience.test.ts test/parchment.test.ts test/drink.test.ts test/table-layout.test.ts test/recovery.test.ts test/letter-page.test.ts test/arrival-gate.test.ts test/delivery-actions.test.ts test/prf.test.ts test/friends.test.ts test/test-friend.test.ts test/front-entry.test.ts test/gate-copy.test.ts test/front-pines.test.ts test/shelf-rows.test.ts test/stance-chrome.test.ts test/cabin-session.test.ts test/credential-json.test.ts test/toast-fade.test.ts test/builder-gate.test.ts test/builder-keys.test.ts test/builder-night.test.ts test/fly-camera.test.ts test/builder-pieces.test.ts test/builder-thumbs.test.ts test/builder-place.test.ts test/builder-edit.test.ts test/builder-scatter.test.ts test/builder-slots.test.ts test/yard-layout.test.ts test/yard-scene.test.ts test/writing-table.test.ts test/door-entry.test.ts test/terrain.test.ts",
+    "e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "@types/three": "^0.186.0",
+    "typescript": "^5.6.3",
+    "vite": "^8.4.1"
+  },
+  "dependencies": {
+    "three": "^0.186.1"
+  }
+}

@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Quoin</title>
+    <link rel="icon" href="./art/quoin-icon.jpg" />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <main class="room" id="room">
+      <div class="hall" id="stage">
+        <div class="brand" aria-label="Quoin">
+          <img class="quoin-mark" src="./art/quoin-icon.jpg" alt="" />
+          <span>Quoin</span>
+        </div>
+        <button type="button" id="hall-back" class="hall-back" hidden>Back</button>
+        <div class="top-tools">
+          <button type="button" class="hall-info" aria-label="About Quoin" title="What Quoin keeps">i<span class="room-note" role="tooltip">Sign in with a passkey. A scroll is end-to-end encrypted: a title and a body. Write down the twelve words. Recover Cabin uses them on a new browser. Add friends by their public id. A raven carries a sealed scroll as Read only or Allow additions.</span></button>
+          <div class="signed-tools" data-signed="1">
+            <button type="button" id="friends-open" aria-expanded="false" aria-controls="friends-panel" title="People you can send a scroll to">Friends</button>
+          </div>
+          <button type="button" id="sound-toggle" class="hall-sound" title="Turn the room sounds off">Sound on</button>
+        </div>
+        <button type="button" id="raven-arrival" class="hall-arrival" hidden title="A sealed scroll has arrived">A raven has arrived</button>
+        <button type="button" id="send-back" class="hall-arrival" hidden title="Add what you are allowed to add, then send the scroll on. Earlier writing stays as it was.">Send it back</button>
+        <button type="button" id="new-scroll" class="table-cta" hidden title="Place a blank scroll on the table and start writing">New scroll</button>
+        <p id="desk-state" class="toast" aria-live="polite"></p>
+        <canvas id="hall-view" class="hall-view" width="960" height="640" aria-label="Hall"></canvas>
+        <div id="entry-light" aria-hidden="true"></div>
+        <div class="hall-scene">
+          <div class="hearth" aria-hidden="true">
+            <div class="hearth-hood"></div>
+            <div class="hearth-mouth">
+              <div class="fire">
+                <span class="flame flame-a"></span>
+                <span class="flame flame-b"></span>
+                <span class="flame flame-c"></span>
+                <span class="log"></span>
+              </div>
+            </div>
+            <div class="hearth-jamb hearth-jamb-left"></div>
+            <div class="hearth-jamb hearth-jamb-right"></div>
+            <div class="hearth-hearth"></div>
+          </div>
+          <div id="drafts" class="bookcase" hidden aria-label="Scrolls">
+            <div class="case" id="case">
+              <div class="case-side case-side-left" aria-hidden="true"></div>
+              <div class="case-side case-side-right" aria-hidden="true"></div>
+              <div class="case-back" aria-hidden="true"></div>
+              <div class="plank">
+                <div class="shelf-board" aria-hidden="true"></div>
+                <div class="shelf-row" id="draft-list"></div>
+
+              </div>
+              <div class="plank">
+                <div class="shelf-board" aria-hidden="true"></div>
+                <div class="shelf-row"></div>
+                <div class="props" aria-hidden="true">
+                  <div class="candle">
+                    <span class="candle-flame"></span>
+                    <span class="candle-wax"></span>
+                    <span class="candle-holder"></span>
+                  </div>
+                  <svg class="horn" viewBox="0 0 80 48" width="80" height="48">
+                    <path d="M6 30c8-18 28-22 46-14 8 4 16 4 22-2-6 16-18 24-34 24C24 38 12 36 6 30z" fill="#c4a36a" stroke="#3a2414" stroke-width="2" />
+                    <path d="M8 30c6 2 10 2 14-2" fill="none" stroke="#6a4018" stroke-width="2" />
+                    <path d="M70 16c4 2 8 2 10-2" fill="none" stroke="#3a2414" stroke-width="2" />
+                  </svg>
+                </div>
+              </div>
+              <div class="plank">
+                <div class="shelf-board" aria-hidden="true"></div>
+                <div class="shelf-row"></div>
+                <div class="props" aria-hidden="true">
+                  <svg class="chain" viewBox="0 0 120 36" width="120" height="36">
+                    <g fill="none" stroke="#8d9298" stroke-width="3">
+                      <ellipse cx="16" cy="18" rx="12" ry="8" />
+                      <ellipse cx="38" cy="18" rx="12" ry="8" />
+                      <ellipse cx="60" cy="18" rx="12" ry="8" />
+                      <ellipse cx="82" cy="18" rx="12" ry="8" />
+                      <ellipse cx="104" cy="18" rx="12" ry="8" />
+                    </g>
+                  </svg>
+                  <svg class="skull" viewBox="0 0 48 48" width="42" height="42">
+                    <path d="M24 4c-10 0-16 8-16 16 0 6 3 10 6 12v6h6v-4h8v4h6v-6c3-2 6-6 6-12 0-8-6-16-16-16z" fill="#e6dcc8" stroke="#2a241c" stroke-width="1.4" />
+                    <ellipse cx="17" cy="20" rx="4" ry="5" fill="#1a140f" />
+                    <ellipse cx="31" cy="20" rx="4" ry="5" fill="#1a140f" />
+                    <path d="M24 24v6" stroke="#2a241c" stroke-width="1.4" />
+                    <path d="M20 32h8" stroke="#2a241c" stroke-width="1.4" />
+                  </svg>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="bay" aria-hidden="true">
+            <div class="window-frame">
+              <div class="window-pane"></div>
+              <div class="window-pane"></div>
+              <div class="window-mullion"></div>
+              <div class="window-sill"></div>
+            </div>
+          </div>
+          <div id="flight" class="flight" hidden>
+            <div class="flight-book" id="flight-book">
+              <div class="flight-leaf flight-leaf-left"></div>
+              <div class="flight-leaf flight-leaf-right"></div>
+              <div class="flight-cover">
+                <p class="flight-title" id="flight-title"></p>
+              </div>
+            </div>
+          </div>
+          <div id="raven" class="raven" hidden>
+            <img src="./art/raven.png" alt="" />
+            <span class="raven-scroll" aria-hidden="true"></span>
+          </div>
+          <div id="volume" class="table" hidden>
+            <div class="table-iron" aria-hidden="true"></div>
+            <div class="table-top" id="volume-turn">
+              <div id="volume-frame" class="table-frame">
+                <button type="button" id="rotate" class="sr-only">Turn</button>
+                <div id="open-book" class="open-book scroll-open face-typed">
+                  <div class="scroll-rod scroll-rod-top" aria-hidden="true"></div>
+                  <div class="vellum">
+                    <label class="write-title">
+                      <span class="write-name">Title</span>
+                      <input id="title" name="title" form="editor" type="text" maxlength="120" autocomplete="off" title="Type on the scroll. Tab moves between the title and the words. Esc steps back." />
+                    </label>
+                    <label class="write-paragraph">
+                      <span class="write-name">Paragraph</span>
+                      <textarea id="paragraph" name="paragraph" form="editor" maxlength="8000" rows="6" title="Type on the scroll. Tab moves between the title and the words. Esc steps back."></textarea>
+                      <p id="scroll-read" class="sr-only"></p>
+                    </label>
+                    <div id="quill-mirror" class="quill-mirror" aria-hidden="true"></div>
+                    <img id="quill" class="quill" src="./art/quill.png" alt="" />
+                  </div>
+                  <div class="scroll-rod scroll-rod-bottom" aria-hidden="true"></div>
+                </div>
+                <div id="closed-book" class="closed-book" hidden>
+                  <div class="closed-board" id="closed-board">
+                    <p class="closed-title" id="closed-title"></p>
+                    <img id="wax" class="wax" src="./art/wax.png" alt="" hidden />
+                  </div>
+                  <div id="stamp" class="stamp" hidden aria-hidden="true">
+                    <div class="stamp-handle"></div>
+                    <div class="stamp-foot"></div>
+                  </div>
+                </div>
+                <div id="proof" class="proof face-typed" hidden aria-label="Proof"></div>
+                <div id="arrival" class="arrival" hidden>
+                  <img class="arrival-raven" src="./art/raven.png" alt="" />
+                  <div class="arrival-scroll" aria-hidden="true">
+                    <img class="arrival-wax" src="./art/wax.png" alt="" />
+                  </div>
+                </div>
+                <div class="sheet face-typed" hidden>
+                  <svg id="pica-grid" class="pica-grid" aria-hidden="true" focusable="false"></svg>
+                  <div id="press" class="press" hidden></div>
+                  <div id="reader" class="reader face-typed" hidden></div>
+                </div>
+              </div>
+            </div>
+            <div class="table-legs" aria-hidden="true">
+              <span></span><span></span><span></span><span></span>
+            </div>
+          </div>
+        </div>
+        <div class="toys" aria-label="Table">
+          <button type="button" id="coin-a" class="toy coin" aria-label="Coins">
+            <img src="./art/coins.png" alt="" />
+          </button>
+          <button type="button" id="coin-b" class="toy coin" aria-label="Coins">
+            <img src="./art/coins.png" alt="" />
+          </button>
+          <button type="button" id="mug" class="toy mug" aria-label="Mug">
+            <img src="./art/mug.png" alt="" />
+          </button>
+        </div>
+        <div id="haze" class="haze"></div>
+      </div>
+      <svg class="hall-filters" width="0" height="0" aria-hidden="true" focusable="false">
+        <filter id="hall-wave" x="-12%" y="-12%" width="124%" height="124%" color-interpolation-filters="sRGB">
+          <feTurbulence id="hall-turbulence" type="fractalNoise" baseFrequency="0.012 0.018" numOctaves="2" seed="3" result="noise" />
+          <feDisplacementMap in="SourceGraphic" in2="noise" scale="26" xChannelSelector="R" yChannelSelector="G" />
+        </filter>
+      </svg>
+      <div class="chrome" aria-label="Cabin tools">
+        <div id="gate" class="gate-panel" hidden>
+          <div id="gate-choices" class="gate-choices">
+            <button type="button" id="new-desk" title="Create a passkey, then write down the twelve words">New Traveler</button>
+            <button type="button" id="open-sign-in" title="Open the sign-in panel">Sign in</button>
+          </div>
+          <div id="sign-in-panel" class="sign-in-panel" hidden>
+            <button type="button" id="sign-in" title="Sign in with the passkey on this device">Sign in</button>
+            <button type="button" id="recover-cabin" title="Restore this browser with the twelve words you wrote down">Recover Cabin</button>
+            <div id="sign-in-more" class="restore-block" hidden>
+              <p class="gate-hint">Or restore this browser with the twelve words you wrote down. Quoin never collects that phrase.</p>
+              <input id="restore-phrase" type="text" autocomplete="off" spellcheck="false" placeholder="Twelve words" aria-label="The twelve words you wrote down" title="The twelve words you wrote down" />
+              <button type="button" id="restore-keys" title="Open scrolls on this browser using the twelve words">Restore with words</button>
+              <button type="button" id="unlock-passkey" title="If this passkey can, open the scrolls without typing the twelve words">Unlock with passkey</button>
+            </div>
+          </div>
+          <button type="button" id="sign-out" hidden title="Leave this cabin on this browser. The passkey stays in Windows.">Sign out</button>
+        </div>
+        <button type="button" id="enter-hall" class="enter-hall" hidden title="Go through the front door">Enter</button>
+        <form id="editor" class="editor" hidden>
+          <button type="button" id="to-desk" class="with-mark" hidden title="Put this scroll away and see the others">Back to shelf</button>
+          <div class="field field-face" data-when="page">
+            <span class="label">Handwriting</span>
+            <div class="face-choices">
+              <button type="button" id="face-typed" class="with-mark" aria-pressed="true" title="Plain letters">Plain</button>
+              <button type="button" id="face-elegant" class="with-mark" aria-pressed="false" title="Flowing letters">Fancy</button>
+              <button type="button" id="face-medieval" class="with-mark" aria-pressed="false" title="Old-fashioned letters">Old style</button>
+            </div>
+          </div>
+          <button type="button" id="seal" class="with-mark" data-when="scroll" title="Roll it up and stamp the wax">Seal</button>
+          <button type="button" id="delete-scroll" data-when="scroll" title="Take this scroll off the table">Delete</button>
+          <button type="button" id="revoke" data-when="scroll" hidden disabled title="Turn off the share link you just made">Disable link</button>
+          <button type="submit" id="save" class="with-mark" hidden title="Keep what you have written and put the scroll on the shelf">Save</button>
+          <button type="button" id="send-friend" data-when="scroll" hidden title="Choose who the raven should carry this scroll to">Send</button>
+          <div hidden>
+            <label class="field field-pages">
+              <span class="label">Pages</span>
+              <select id="page-count" name="pageCount">
+                <option value="4">4</option>
+                <option value="8" selected>8</option>
+                <option value="16">16</option>
+              </select>
+            </label>
+            <label class="field field-shift">
+              <span class="label">Shift</span>
+              <span class="shift-line">
+                <input id="thickness" name="thicknessMm" type="range" min="0.08" max="0.30" step="0.01" value="0.10" />
+                <span id="shift-value">0.10 mm</span>
+              </span>
+            </label>
+            <div class="field field-side">
+              <span class="label">Side</span>
+              <button type="button" id="side" aria-pressed="false">Front</button>
+            </div>
+            <div class="field field-fold">
+              <span class="label">Fold</span>
+              <button type="button" id="fold" class="with-mark" aria-pressed="false">
+                <span class="mark-label">Fold</span>
+              </button>
+            </div>
+            <div class="field field-sheet">
+              <span class="label">Sheet</span>
+              <button type="button" id="sheet-toggle" class="with-mark" aria-pressed="false">Sheet</button>
+            </div>
+          </div>
+        </form>
+        <div id="friends-panel" class="pop-panel" hidden>
+          <p id="friends-mine" class="stick-id">My id <span id="friends-public-id"></span></p>
+          <p id="friends-empty">No friends yet.</p>
+          <ul id="friend-list"></ul>
+          <p id="waiting-label" hidden>Waiting</p>
+          <ul id="waiting-list"></ul>
+          <input id="friend-id" type="text" autocomplete="off" spellcheck="false" placeholder="Their public id" aria-label="Their public id" title="Their public id" />
+          <input id="friend-note" type="text" maxlength="40" autocomplete="off" spellcheck="false" placeholder="A name, such as Dave" aria-label="A name for them" title="A short name so you can tell this person apart" />
+          <button type="button" id="add-friend" title="Remember this person so you can send them a scroll">Add a friend</button>
+        </div>
+        <div id="backup-panel" class="pop-panel" hidden>
+          <p class="backup-warn">These twelve words open your whole library. Quoin never collects them, and they will not be shown again.</p>
+          <p id="backup-words"></p>
+          <p>Write them on paper now. If you lose this browser and these words, the scrolls stay sealed forever.</p>
+          <button type="button" id="backup-done" title="Confirm you have written the words down. They will not be shown again.">I've written these down</button>
+        </div>
+        <form id="name-panel" class="editor" hidden>
+          <p>Name this scroll.</p>
+          <input id="scroll-name" type="text" maxlength="120" autocomplete="off" aria-label="Name" placeholder="Name" />
+          <button type="submit" id="name-keep" title="Save this name on the scroll">Save</button>
+        </form>
+        <div id="sealed-actions" class="editor" hidden>
+          <button type="button" id="move-shelf" title="Pick it up and choose a cubby">Move to shelf</button>
+          <button type="button" id="delivery-edit" hidden title="Write on this scroll">Edit</button>
+          <button type="button" id="delivery-delete" hidden title="Remove this scroll">Delete</button>
+          <button type="button" id="send-raven" title="Choose a friend and let the raven take it">Send by raven</button>
+        </div>
+        <div id="send-panel" class="pop-panel" hidden>
+          <p id="send-empty">No friends yet. Add one by id.</p>
+          <ul id="friend-picks"></ul>
+          <input id="send-friend-id" type="text" autocomplete="off" spellcheck="false" placeholder="Their public id" aria-label="Their public id" title="Their public id" />
+          <button type="button" id="send-add" title="Remember this person, then you can send them the scroll">Add by id</button>
+          <fieldset class="field">
+            <legend class="label">What they can do</legend>
+            <label title="They can read it and nothing more"><input type="radio" name="permission" value="read" checked /> Read only</label>
+            <label title="They can add new writing under yours, and cannot change what you wrote"><input type="radio" name="permission" value="append" /> Allow additions</label>
+          </fieldset>
+          <input id="proof-link" class="proof-link" type="text" readonly hidden aria-label="Share link" title="The full link, including the secret after #" />
+          <button type="button" id="copy-proof" hidden title="Copy the full link, including the part after #">Copy link</button>
+          <button type="button" id="send-fly" title="The raven picks up the sealed scroll and flies out">Send by raven</button>
+        </div>
+        <form id="proof-form" class="editor" hidden>
+          <label class="field field-block" title="Which part of the scroll this comment is about">
+            <span class="label">Comment on</span>
+            <select id="mark-block" title="Which part of the scroll this comment is about"></select>
+          </label>
+          <label class="field field-kind" title="A question asks something. A note is a remark. A suggestion offers different words.">
+            <span class="label">What kind</span>
+            <select id="mark-kind" title="A question asks something. A note is a remark. A suggestion offers different words.">
+              <option value="query" selected>Question</option>
+              <option value="delete">Note</option>
+              <option value="insert">Suggestion</option>
+            </select>
+          </label>
+          <label class="field field-label" title="A few words at the start of the comment. You can leave this blank.">
+            <span class="label">Short title (optional)</span>
+            <input id="mark-label" type="text" maxlength="24" autocomplete="off" title="A few words at the start of the comment. You can leave this blank." />
+          </label>
+          <label class="field field-paragraph" title="The comment itself">
+            <span class="label">Comment</span>
+            <textarea id="mark-body" maxlength="280" rows="3" title="The comment itself"></textarea>
+          </label>
+          <button type="submit" id="mark-submit" title="Save this comment on the sealed scroll">Add comment</button>
+        </form>
+      </div>
+      </div>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
