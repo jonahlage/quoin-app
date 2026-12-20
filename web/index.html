@@ -199,6 +199,7 @@
               <button type="button" id="restore-keys" title="Open scrolls on this browser using the twelve words">Restore with words</button>
               <button type="button" id="unlock-passkey" title="If this passkey can, open the scrolls without typing the twelve words">Unlock with passkey</button>
             </div>
+            <button type="button" id="sign-in-back" title="Show New Traveler and Sign in again">Back</button>
           </div>
           <button type="button" id="sign-out" hidden title="Leave this cabin on this browser. The passkey stays in Windows.">Sign out</button>
         </div>
@@ -208,16 +209,14 @@
           <div class="field field-face" data-when="page">
             <span class="label">Handwriting</span>
             <div class="face-choices">
-              <button type="button" id="face-typed" class="with-mark" aria-pressed="true" title="Plain letters">Plain</button>
-              <button type="button" id="face-elegant" class="with-mark" aria-pressed="false" title="Flowing letters">Fancy</button>
-              <button type="button" id="face-medieval" class="with-mark" aria-pressed="false" title="Old-fashioned letters">Old style</button>
+              <button type="button" id="face-typed" data-face="typed" class="with-mark" aria-pressed="true" title="Plain letters">Plain</button>
+              <button type="button" id="face-elegant" data-face="elegant" class="with-mark" aria-pressed="false" title="Flowing letters">Fancy</button>
+              <button type="button" id="face-medieval" data-face="medieval" class="with-mark" aria-pressed="false" title="Old-fashioned letters">Old style</button>
             </div>
           </div>
           <button type="button" id="seal" class="with-mark" data-when="scroll" title="Roll it up and stamp the wax">Seal</button>
           <button type="button" id="delete-scroll" data-when="scroll" title="Take this scroll off the table">Delete</button>
-          <button type="button" id="revoke" data-when="scroll" hidden disabled title="Turn off the share link you just made">Disable link</button>
           <button type="submit" id="save" class="with-mark" hidden title="Keep what you have written and put the scroll on the shelf">Save</button>
-          <button type="button" id="send-friend" data-when="scroll" hidden title="Choose who the raven should carry this scroll to">Send</button>
           <div hidden>
             <label class="field field-pages">
               <span class="label">Pages</span>
@@ -266,6 +265,13 @@
           <p>Write them on paper now. If you lose this browser and these words, the scrolls stay sealed forever.</p>
           <button type="button" id="backup-done" title="Confirm you have written the words down. They will not be shown again.">I've written these down</button>
         </div>
+        <div id="cabin-guide" class="pop-panel" hidden>
+          <p id="cabin-guide-step"></p>
+          <p id="cabin-guide-count"></p>
+          <p id="cabin-guide-body"></p>
+          <button type="button" id="cabin-guide-next" title="The next part of the cabin">Next</button>
+          <button type="button" id="cabin-guide-skip" title="Close this and do not show it again">Skip</button>
+        </div>
         <form id="name-panel" class="editor" hidden>
           <p>Name this scroll.</p>
           <input id="scroll-name" type="text" maxlength="120" autocomplete="off" aria-label="Name" placeholder="Name" />
@@ -288,7 +294,6 @@
             <label title="They can add new writing under yours, and cannot change what you wrote"><input type="radio" name="permission" value="append" /> Allow additions</label>
           </fieldset>
           <input id="proof-link" class="proof-link" type="text" readonly hidden aria-label="Share link" title="The full link, including the secret after #" />
-          <button type="button" id="copy-proof" hidden title="Copy the full link, including the part after #">Copy link</button>
           <button type="button" id="send-fly" title="The raven picks up the sealed scroll and flies out">Send by raven</button>
         </div>
         <form id="proof-form" class="editor" hidden>

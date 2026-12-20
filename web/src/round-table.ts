@@ -25,16 +25,23 @@ import {
 export const ROUND_TABLE_TOP = 0.74;
 
 /**
- * True when this page can paint a canvas texture. The unit tests have no document,
- * and the mesh shape does not need the painted overlays there.
+ * True when this page can paint a canvas texture.
+ *
+ * Takes no parameters. Returns true when a document exists. The unit tests
+ * have no document, and the mesh shape does not need the painted overlays
+ * there. Does not paint anything.
  */
 function pageCanPaint(): boolean {
   return typeof document !== "undefined";
 }
 
 /**
- * A flat-shaded Lambert material. The map is left off when there is none, so three.js
- * does not warn, and so the tests can build the mesh without a page.
+ * A flat-shaded Lambert material.
+ *
+ * `color` is the tint. `map` is an optional texture. Returns the material.
+ * The map is left off when there is none, so three.js does not warn, and so
+ * the tests can build the mesh without a page. Does not add the material to
+ * a mesh.
  */
 function flatLambert(color: number, map?: Texture): MeshLambertMaterial {
   return new MeshLambertMaterial({
@@ -46,8 +53,12 @@ function flatLambert(color: number, map?: Texture): MeshLambertMaterial {
 }
 
 /**
- * The plank images the cabin table uses. They stay behind the document check so
- * the unit tests, which have no page, can still build the mesh shape.
+ * The plank images the cabin table uses.
+ *
+ * Takes no parameters. Returns the plank and board URLs, or null when there
+ * is no document or either file is missing. They stay behind the document
+ * check so the unit tests, which have no page, can still build the mesh
+ * shape. Does not load the textures.
  */
 function cabinTextures(): { planks: string; boards: string } | null {
   if (!pageCanPaint()) {
@@ -74,6 +85,9 @@ function cabinTextures(): { planks: string; boards: string } | null {
 /**
  * Loads a tiling texture the way the cabin furniture does, so the builder table
  * uses the same boards as the room.
+ *
+ * `url` is the image. Returns the texture, set to repeat with linear
+ * filtering. Starts the load. Does not wait for the image to arrive.
  */
 function tilingTexture(url: string): Texture {
   const texture = new TextureLoader().load(url);
@@ -88,6 +102,10 @@ function tilingTexture(url: string): Texture {
 
 /**
  * A nearest-filtered canvas texture. The painter draws one tile.
+ *
+ * `width` and `height` are the canvas size in pixels. `paint` draws the tile.
+ * Returns the texture. Throws when the canvas has no 2d context. Creates a
+ * canvas, so this runs only when a page can paint.
  */
 function pixelTile(
   width: number,
@@ -117,6 +135,9 @@ function pixelTile(
 /**
  * The dark oak grain on the cabin table's legs. It matches the wood painted for
  * the rest of the furniture.
+ *
+ * Takes no parameters. Returns a 32-pixel tile of banded oak. Creates a
+ * canvas. Call only when a page can paint.
  */
 function woodGrain(): CanvasTexture {
   return pixelTile(32, 32, (ctx, w, h) => {
@@ -131,13 +152,18 @@ function woodGrain(): CanvasTexture {
 
 /**
  * The round plank table from the cabin, with its iron band, rivets, and legs.
- * The cabin and the builder both use this mesh so a placed table is the same
- * model. The origin sits on the floor. The click kind is left unset here, so a
- * placed copy is not the writing desk.
+ *
+ * Takes no parameters. Returns the table group. The cabin and the builder
+ * both use this mesh so a placed table is the same model. The origin sits on
+ * the floor. The click kind is left unset here, so a placed copy is not the
+ * writing desk. Builds every mesh onto that group. Painted overlays are
+ * added only when the page can load the cabin textures.
  */
 export function makeRoundTable(): Group {
   const table = new Group();
   const TABLE_RADIUS = 1.2;
+  // Leg spots and the apron were authored for a 0.9 m radius, then scaled
+  // with the top so a wider table keeps the same stance.
   const TABLE_SCALE = TABLE_RADIUS / 0.9;
   const TABLE_TINT = 0x56565e;
   const TABLE_EDGE_TINT = 0x6e5240;
@@ -167,12 +193,15 @@ export function makeRoundTable(): Group {
     new CylinderGeometry(TABLE_RADIUS, TABLE_RADIUS, TABLE_THICK, 40),
     [tableEdge, plankTop, tableEdge],
   );
+  // The cylinder is centred, so the top face lands on ROUND_TABLE_TOP.
   top.position.y = ROUND_TABLE_TOP - TABLE_THICK / 2;
   table.add(top);
   const band = new Mesh(
     new CylinderGeometry(TABLE_RADIUS + BAND_OUT, TABLE_RADIUS + BAND_OUT, BAND_H, 40, 1, true),
     ironMat,
   );
+  // The iron band sits just under the top, proud of the rim, so the edge
+  // reads as a bound table rather than a bare disc.
   band.position.y = ROUND_TABLE_TOP - BAND_DROP - BAND_H / 2;
   table.add(band);
   const lip = new Mesh(new TorusGeometry(TABLE_RADIUS + 0.005, 0.016, 5, 40), ironMat);
@@ -199,6 +228,8 @@ export function makeRoundTable(): Group {
   const studSpot = new Object3D();
   for (let i = 0; i < TABLE_STUDS; i += 1) {
     const a = (i / TABLE_STUDS) * Math.PI * 2;
+    // Studs sit on the strap's midline, flattened so they read as nail heads
+    // rather than balls sitting on the boards.
     const r = TABLE_RADIUS - TABLE_STRAP_W / 2;
     studSpot.position.set(Math.cos(a) * r, ROUND_TABLE_TOP + 0.004, Math.sin(a) * r);
     studSpot.scale.set(1, 0.5, 1);
@@ -230,6 +261,8 @@ export function makeRoundTable(): Group {
     plankTone.position.y = ROUND_TABLE_TOP + 0.0012;
     table.add(plankTone);
     const sheenTex = pixelTile(60, 60, (ctx, w, h) => {
+      // The sheen is shifted toward the hearth, so the warm pool sits on the
+      // far side of the table rather than in the middle of the scroll.
       const cy = h * (0.5 - TABLE_SHEEN_Z / (2 * TABLE_RADIUS));
       const gradient = ctx.createRadialGradient(w / 2, h - cy, 0, w / 2, h - cy, w * 0.55);
       gradient.addColorStop(0, `rgba(255,168,92,${TABLE_SHEEN})`);
@@ -250,6 +283,8 @@ export function makeRoundTable(): Group {
   const rivetSpot = new Object3D();
   for (let i = 0; i < RIVET_COUNT * 2; i += 1) {
     const row = i % 2;
+    // Two staggered rows around the band, so the rivets do not line up as a
+    // single ring.
     const a = ((Math.floor(i / 2) + row * 0.5) / RIVET_COUNT) * Math.PI * 2;
     const ry = ROUND_TABLE_TOP - BAND_DROP - (RIVET_R + 0.004) - row * (BAND_H - 2 * RIVET_R - 0.008);
     rivetSpot.position.set(
@@ -265,6 +300,7 @@ export function makeRoundTable(): Group {
     new CylinderGeometry(0.7 * TABLE_SCALE, 0.7 * TABLE_SCALE, 0.16, 28, 1, true),
     tableEdge,
   );
+  // The apron hangs under the top, hiding the leg tops from a seated view.
   apron.position.y = ROUND_TABLE_TOP - TABLE_THICK - 0.08;
   table.add(apron);
   const legWood = textures ? flatLambert(0x6a4324, woodGrain()) : flatLambert(0x6a4324);
@@ -278,6 +314,8 @@ export function makeRoundTable(): Group {
     spot[0] = (spot[0] ?? 0) * TABLE_SCALE;
     spot[1] = (spot[1] ?? 0) * TABLE_SCALE;
     const legH = ROUND_TABLE_TOP - TABLE_THICK;
+    // Legs taper toward the top and stop under the boards, so the origin
+    // stays on the floor.
     const leg = new Mesh(new CylinderGeometry(LEG_R * 0.88, LEG_R, legH, 8), legWood);
     leg.position.set(spot[0] ?? 0, legH / 2, spot[1] ?? 0);
     table.add(leg);
@@ -301,6 +339,8 @@ export function makeRoundTable(): Group {
       0.2 + (a === 0 ? 0 : 0.085),
       ((from[1] ?? 0) + (to[1] ?? 0)) / 2,
     );
+    // The rail's length is along local z, so yaw aims that axis at the other
+    // leg. The second pair sits a little higher so the two rails clear.
     rail.rotation.y = Math.atan2(dx, dz);
     table.add(rail);
   }

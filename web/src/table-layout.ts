@@ -27,8 +27,11 @@ export const COIN_STACKS: Array<{ x: number; z: number; count: number }> = [
 ];
 
 /**
- * Every coin centre on the table: the loose coins and the foot of each stack. A
- * flipped coin comes back down on the same centre.
+ * Every coin centre on the table: the loose coins and the foot of each stack.
+ *
+ * Takes no parameters. Returns the loose centres first, then each stack's
+ * centre. A flipped coin comes back down on the same centre. Does not move
+ * any coin.
  */
 export function coinSpots(): Array<{ x: number; z: number }> {
   return [
@@ -40,6 +43,10 @@ export function coinSpots(): Array<{ x: number; z: number }> {
 /**
  * True when every coin centre is at least a landing gap from the others, so a
  * coin set back down on its own centre does not overlap a neighbour.
+ *
+ * `gap` is the least distance between centres. It defaults to two coin radii
+ * plus a small landing margin. Returns false as soon as any pair is closer
+ * than that. Does not move any coin.
  */
 export function coinsSeparated(gap = COIN_RADIUS * 2 + 0.04): boolean {
   const spots = coinSpots();

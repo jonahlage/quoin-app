@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   HOVER_LIFT,
@@ -15,6 +16,7 @@ import {
   cubbyInnerHeight,
   draftSlotPositions,
   hoverBorderColor,
+  hoverPop,
   nearestIndex,
   nextOpenSeat,
   nextSeatIn,
@@ -26,6 +28,9 @@ import {
 const FRONT_X = -1.775; // SHELF_FRONT - 0.055, the front roll's centre in the hall
 const INNER_BACK = -2.34;
 
+/**
+ * The rack is three columns by four rows, and each bay is wide enough for a six-scroll row.
+ */
 test("the rack is three columns by four rows", () => {
   assert.equal(SHELF_COLS, 3);
   assert.equal(SHELF_ROWS, 4);
@@ -36,6 +41,9 @@ test("the rack is three columns by four rows", () => {
   }
 });
 
+/**
+ * Each cubby has spare room around the six-scroll row, not a tight fit.
+ */
 test("each cubby has room around the six-scroll row", () => {
   const row = SEAT_PITCH * (SEATS_PER_CUBBY - 1) + SCROLL_RADIUS * 2;
   for (const [z0, z1] of shelfBayRanges()) {
@@ -43,6 +51,9 @@ test("each cubby has room around the six-scroll row", () => {
   }
 });
 
+/**
+ * A pointer on a scroll, or nearer to one seat than the other, picks that scroll.
+ */
 test("a pointer on a scroll picks that scroll", () => {
   const seats = [
     { x: -2, y: 1, z: 0 },
@@ -53,12 +64,32 @@ test("a pointer on a scroll picks that scroll", () => {
   assert.equal(nearestIndex({ x: -2, y: 1.2, z: SEAT_PITCH * 0.2 }, seats), 0);
 });
 
+/**
+ * A hovered roll eases out of the cubby and back, and the hall applies that ease before placing the scroll.
+ */
+test("a hovered roll eases out of the cubby and back", () => {
+  assert.equal(hoverPop(0), 0);
+  assert.equal(hoverPop(1), 1);
+  assert.ok(hoverPop(0.25) < 0.25, "the start is slower than a straight clock");
+  assert.ok(hoverPop(0.75) > 0.75, "the middle is ahead, so the return can slow down");
+  const hall = readFileSync(new URL("../src/hall.ts", import.meta.url), "utf8");
+  const pop = hall.slice(hall.indexOf("function updateScrollPop"), hall.indexOf("function project"));
+  const place = pop.indexOf("scroll.root.position.set");
+  assert.match(pop.slice(0, place), /hoverPop\(scroll\.pop\)/);
+});
+
+/**
+ * A cubby is tall enough for a scroll plus the hover lift, and the pop is slow enough to see.
+ */
 test("a cubby is tall enough for a scroll and a slower hover pop", () => {
   assert.ok(cubbyInnerHeight() > SCROLL_RADIUS * 2 + HOVER_LIFT);
   assert.ok(HOVER_OUT > SCROLL_RADIUS * 2);
   assert.ok(HOVER_POP_S >= 0.7);
 });
 
+/**
+ * Each cubby holds six scrolls in one even row on the floor, inside the bay, and hover colours differ by cubby.
+ */
 test("each cubby holds six scrolls in one even row on the floor", () => {
   const half = (SCROLL_LENGTH * SCROLL_LENGTH_SCALE_MAX) / 2;
   const slots = draftSlotPositions(FRONT_X);
@@ -68,6 +99,7 @@ test("each cubby holds six scrolls in one even row on the floor", () => {
     const seats = slots.filter((slot) => slot.cubby === cubby).sort((a, b) => a.seat - b.seat);
     assert.equal(seats.length, 6);
     const ys = new Set(seats.map((slot) => slot.y.toFixed(4)));
+    // One even row means every seat in the cubby shares a height.
     assert.equal(ys.size, 1);
     const zs = seats.map((slot) => slot.z);
     for (let i = 1; i < zs.length; i += 1) {
@@ -101,6 +133,9 @@ test("each cubby holds six scrolls in one even row on the floor", () => {
   assert.notEqual(hoverBorderColor(1), hoverBorderColor(2));
 });
 
+/**
+ * Empty cubbies fill from eye level, a cubby keeps free seats until it is full, and a full rack has no open seat.
+ */
 test("empty cubbies fill from eye level, and a cubby keeps free seats", () => {
   const order = preferredCubbyOrder();
   assert.equal(order.length, SHELF_ROWS * SHELF_COLS);
@@ -113,6 +148,9 @@ test("empty cubbies fill from eye level, and a cubby keeps free seats", () => {
   assert.equal(nextOpenSeat(every), null);
 });
 
+/**
+ * Column index of the bay that contains this Z, counting from the far end of the rack.
+ */
 function cubbiesIndex(z: number): number {
   const bays = [...shelfBayRanges()].reverse();
   return bays.findIndex((bay) => z >= bay[0] && z <= bay[1]);

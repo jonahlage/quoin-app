@@ -64,8 +64,10 @@ let rustleTimer = 0;
 let appliedKey = "";
 
 /**
- * Whether the room is muted. Mute is absolute: the beds and the one-shots all
- * stay quiet.
+ * Whether the room is muted.
+ *
+ * Takes no parameters. Returns true when mute is on. Mute is absolute: the
+ * beds and the one-shots all stay quiet. Does not change mute.
  */
 export function soundMuted(): boolean {
   return muted;
@@ -73,6 +75,9 @@ export function soundMuted(): boolean {
 
 /**
  * Set mute and push the new levels into the beds immediately.
+ *
+ * `next` is the new mute flag. Returns nothing. Writes `muted` and retunes
+ * every bed gain so a mute takes effect on the current frame.
  */
 export function setSoundMuted(next: boolean): void {
   muted = next;
@@ -81,6 +86,10 @@ export function setSoundMuted(next: boolean): void {
 
 /**
  * Write the current stance and mute into each bed's gain node.
+ *
+ * Takes no parameters. Returns nothing. Reads the stored outdoors, mute, and
+ * mix, then ramps each bed toward the matching gain. Does nothing useful
+ * until the beds exist.
  */
 function applyGains(): void {
   const gains = bedGains(outdoors, muted, mix);
@@ -92,8 +101,12 @@ function applyGains(): void {
 }
 
 /**
- * Ramp one bed toward a new loudness. A muted bed falls on a shorter ramp, and
- * the value settles just above zero so the parameter does not click.
+ * Ramp one bed toward a new loudness.
+ *
+ * `node` is the bed's gain, or null before the beds start. `value` is the
+ * target loudness. Returns nothing. A muted bed falls on a shorter ramp, and
+ * the value settles just above zero so the parameter does not click. Cancels
+ * any ramp already scheduled on that node.
  */
 function setGain(node: GainNode | null, value: number): void {
   if (!node || !ctx) {
@@ -102,6 +115,8 @@ function setGain(node: GainNode | null, value: number): void {
 
   const now = ctx.currentTime;
   node.gain.cancelScheduledValues(now);
+  // 0.0001 is the quiet floor. A true zero on an AudioParam can click when
+  // the next non-zero sample arrives.
   node.gain.setTargetAtTime(Math.max(0.0001, value), now, 0.15);
   if (value === 0) {
     node.gain.setTargetAtTime(0.0001, now, 0.05);
@@ -111,6 +126,10 @@ function setGain(node: GainNode | null, value: number): void {
 /**
  * Put a sound at a point in the room with an HRTF panner, so the hearth and the
  * night sit in the space around the listener.
+ *
+ * `at` is the world point of the source. `ref` is the distance at which the
+ * sound is still full. Returns the panner. Throws when there is no audio
+ * context. Does not connect the panner to the destination.
  */
 function pannerAt(at: { x: number; y: number; z: number }, ref: number): PannerNode {
   if (!ctx) {
@@ -130,8 +149,11 @@ function pannerAt(at: { x: number; y: number; z: number }, ref: number): PannerN
 }
 
 /**
- * Fetch a recording and decode it on the current audio context. The bytes are
- * copied first, because decoding consumes the buffer it is given.
+ * Fetch a recording and decode it on the current audio context.
+ *
+ * `url` is the bundled recording. Returns the decoded buffer. Throws when
+ * there is no audio context, or when the fetch or decode fails. The bytes
+ * are copied first, because decoding consumes the buffer it is given.
  */
 async function buffer(url: string): Promise<AudioBuffer> {
   if (!ctx) {
@@ -146,6 +168,9 @@ async function buffer(url: string): Promise<AudioBuffer> {
 /**
  * Play a clip in a loop through a gain node. That node is what later gets louder
  * or quieter as the listener moves.
+ *
+ * `audio` is the decoded loop. `gain` is the bed's gain node. Returns nothing.
+ * Starts the source at once. Does nothing when there is no audio context.
  */
 function loopBed(audio: AudioBuffer, gain: GainNode): void {
   if (!ctx) {
@@ -160,8 +185,12 @@ function loopBed(audio: AudioBuffer, gain: GainNode): void {
 }
 
 /**
- * Play a one-shot when sound is on. Pitch, loudness, and stereo position are
- * nudged a little so two calls do not come out identical.
+ * Play a one-shot when sound is on.
+ *
+ * `audio` is the clip. `level` is the base loudness before the random nudge.
+ * Returns nothing. Pitch, loudness, and stereo position are nudged a little
+ * so two calls do not come out identical. Stays quiet when muted or when the
+ * level is near zero. Starts a source on the destination.
  */
 function playOne(audio: AudioBuffer, level: number): void {
   if (!ctx || muted || level <= 0.001) {
@@ -182,14 +211,19 @@ function playOne(audio: AudioBuffer, level: number): void {
 }
 
 /**
- * Schedule the next owl, then schedule another after it. The call is louder
- * outdoors and only a faint one inside, and the gap stays irregular.
+ * Schedule the next owl, then schedule another after it.
+ *
+ * Takes no parameters. Returns nothing. Clears any owl timer already waiting,
+ * then arms a new one. The call is louder outdoors and only a faint one
+ * inside, and the gap stays irregular. Writes `owlTimer`.
  */
 function armOwl(): void {
   window.clearTimeout(owlTimer);
   owlTimer = window.setTimeout(() => {
     const clip = owlBuffers[Math.floor(Math.random() * owlBuffers.length)];
     if (clip) {
+      // Inside, the owl is a quarter as loud, so a call still reads as
+      // coming from outside rather than sitting in the room.
       playOne(clip, (0.04 + outdoors * 0.12) * (outdoors > 0.2 ? 1 : 0.25));
     }
 
@@ -198,8 +232,11 @@ function armOwl(): void {
 }
 
 /**
- * Schedule the next rustle of leaves or twigs. It only plays once the listener
- * is far enough outside to be among them.
+ * Schedule the next rustle of leaves or twigs.
+ *
+ * Takes no parameters. Returns nothing. Clears any rustle timer already
+ * waiting, then arms a new one. It only plays once the listener is far
+ * enough outside to be among them. Writes `rustleTimer`.
  */
 function armRustle(): void {
   window.clearTimeout(rustleTimer);
@@ -214,9 +251,13 @@ function armRustle(): void {
 }
 
 /**
- * Load the beds and the foley and start the loops. This runs once, and only
- * after the audio context is already running, because browsers block sound until
- * the first gesture.
+ * Load the beds and the foley and start the loops.
+ *
+ * `context` is the running audio context from the first gesture. Returns when
+ * every clip is decoded and the loops are playing. This runs once, and only
+ * after the audio context is already running, because browsers block sound
+ * until the first gesture. Stores the context, the buffers, the gain nodes,
+ * and the night panner, then starts the owl and rustle timers.
  */
 export async function startAmbience(context: AudioContext): Promise<void> {
   if (started || context.state !== "running") {
@@ -255,12 +296,15 @@ export async function startAmbience(context: AudioContext): Promise<void> {
   owlBuffers = [owlA, owlB, owlC];
   rustleBuffers = [leaves, twig, brush];
 
+  // The hearth panner sits just in front of the firebox, so the crackle
+  // comes from the north wall rather than from the listener's head.
   const hearth = pannerAt(HEARTH, 1.4);
   fireGain = context.createGain();
   fireGain.connect(hearth);
   hearth.connect(context.destination);
   loopBed(fire, fireGain);
 
+  // The night beds share one panner on the lake side of the glass doors.
   const night = pannerAt(NIGHT, 2.2);
   nightPanner = night;
   const nightBus = context.createGain();
@@ -291,8 +335,10 @@ export async function startAmbience(context: AudioContext): Promise<void> {
 
 /**
  * Play a short handling sound: quill, coin, wing, step, stamp, rustle, or clink.
- * Returns false when that clip is missing or the room is muted, so the animation
- * can go on without it.
+ *
+ * `kind` names the clip. Returns false when that clip is missing or the room
+ * is muted, so the animation can go on without it. Returns true after the
+ * source has started. Does not change mute or the beds.
  */
 export function playFoley(kind: "quill" | "coin" | "wing" | "step" | "stamp" | "rustle" | "clink"): boolean {
   const audio = kind === "rustle" ? rustleBuffers[0] : kind === "clink" ? foley.clink : foley[kind];
@@ -303,6 +349,8 @@ export function playFoley(kind: "quill" | "coin" | "wing" | "step" | "stamp" | "
   const source = ctx.createBufferSource();
   source.buffer = audio;
   const gain = ctx.createGain();
+  // Quill and rustle stay quieter than a stamp, so writing does not cover
+  // the hearth.
   gain.gain.value = kind === "quill" || kind === "rustle" ? 0.35 : kind === "step" || kind === "clink" || kind === "coin" ? 0.4 : 0.55;
   source.connect(gain);
   gain.connect(ctx.destination);
@@ -311,8 +359,10 @@ export function playFoley(kind: "quill" | "coin" | "wing" | "step" | "stamp" | "
 }
 
 /**
- * Play the gulp that goes with the mug. Returns false when the clip is not
- * loaded or the room is muted.
+ * Play the gulp that goes with the mug.
+ *
+ * Takes no parameters. Returns false when the clip is not loaded or the room
+ * is muted. Returns true after the source has started. Does not change mute.
  */
 export function playSip(): boolean {
   if (!ctx || !gulpBuffer || muted) {
@@ -331,8 +381,14 @@ export function playSip(): boolean {
 
 /**
  * Move the listener to this spot and retune the beds when the stance has
- * changed. The night bed comes along to the front door so the lake stays audible
- * there.
+ * changed.
+ *
+ * `ear` is the listener's place, facing, and stance. Returns nothing. Stores
+ * the outdoor amount and the stance mix. Bed gains change only when the mix
+ * rounded to two decimals has changed, so a small walk does not retune every
+ * frame. The night bed comes along to the front door so the lake stays
+ * audible there. Writes the audio listener and the night panner when they
+ * exist.
  */
 export function placeEar(ear: Ear): void {
   outdoors = ear.outdoors;

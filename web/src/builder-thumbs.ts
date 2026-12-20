@@ -16,8 +16,11 @@ import { isPieceId, makePiece, pieceModel, type PieceId } from "./builder-pieces
 const SIZE = 160;
 
 /**
- * Frees a thumbnail's geometry and materials after its picture is taken, so the tray
- * does not keep every model on the GPU.
+ * Free a thumbnail's geometry and materials after its picture is taken.
+ *
+ * `root` is the piece that was just drawn. Returns nothing. Walks the tree
+ * and disposes each mesh geometry and material, so the tray does not keep
+ * every model on the GPU. Changes those GPU resources.
  */
 function disposeObject(root: Object3D): void {
   root.traverse((node) => {
@@ -35,13 +38,18 @@ function disposeObject(root: Object3D): void {
 }
 
 /**
- * Moves the camera so the piece fills the thumbnail with a margin around it, and sets
- * the near and far planes from that distance so a tree and a small prop both draw.
+ * Move the camera so the piece fills the thumbnail with a margin around it.
+ *
+ * `camera` is the thumbnail camera and `object` is the piece. Returns
+ * nothing. Sets the camera position, look-at, and near and far planes from
+ * the piece size, so a tree and a small prop both draw. Changes the camera.
  */
 function frame(camera: PerspectiveCamera, object: Object3D): void {
   const box = new Box3().setFromObject(object);
   const size = box.getSize(new Vector3());
   const center = box.getCenter(new Vector3());
+  // A floor of 0.4 keeps a tiny prop from filling the lens, and 1.35 leaves a
+  // margin so the piece is not cropped.
   const radius = Math.max(size.x, size.y, size.z, 0.4) * 0.5;
   const distance = (radius / Math.tan((camera.fov * Math.PI) / 360)) * 1.35;
   camera.position.set(center.x + distance * 0.75, center.y + distance * 0.4, center.z + distance);
@@ -52,9 +60,13 @@ function frame(camera: PerspectiveCamera, object: Object3D): void {
 }
 
 /**
- * Draws a picture onto each tray button. The hand-built shape is drawn first, and the
- * model file replaces it when the piece has one. If drawing is unavailable, or a
- * picture fails, the button keeps its name.
+ * Draw a picture onto each tray button.
+ *
+ * `root` is the tray or another parent that holds the piece buttons. Returns
+ * nothing. The hand-built shape is drawn first, and the model file replaces
+ * it when the piece has one. If drawing is unavailable, or a picture fails,
+ * the button keeps its name. Does nothing when there is no document. Creates
+ * a canvas and a renderer, and writes each picture onto the button image.
  */
 export function paintTrayThumbs(root: ParentNode): void {
   if (typeof document === "undefined") {
@@ -79,8 +91,12 @@ export function paintTrayThumbs(root: ParentNode): void {
   scene.add(sun);
   let tail = Promise.resolve();
   /**
-   * Queues one picture on the shared renderer, so two pieces are never drawn at once. An
-   * image that has left the page is skipped.
+   * Queue one picture on the shared renderer.
+   *
+   * `id` is the piece, `img` is the button image, and `modeled` is whether to
+   * draw the model file. Returns nothing. Two pieces are never drawn at once.
+   * An image that has left the page is skipped. Writes the picture onto the
+   * image when drawing succeeds.
    */
   const shoot = (id: PieceId, img: HTMLImageElement, modeled: boolean): void => {
     tail = tail
@@ -117,17 +133,37 @@ export function paintTrayThumbs(root: ParentNode): void {
 }
 
 /**
- * Builds the hand-made mesh, and loads the hall lantern so the lamp post in the tray
- * matches the one in the hall.
+ * Build the hand-made mesh for a tray picture.
+ *
+ * `id` is the piece. Returns the mesh. The lamp post waits for the trail
+ * lantern that sits on it, so the tray picture shows that lantern. Other
+ * pieces use the catalog mesh. Does not draw the picture.
  */
 async function loadPlain(id: PieceId): Promise<Object3D> {
+  if (id !== "lantern") {
+    return makePiece(id);
+  }
   const { makeWallLantern } = await import("./wall-lantern.ts");
-  return makePiece(id, { lantern: () => makeWallLantern(false).root });
+  const lamp = makeWallLantern(false);
+  await lamp.ready;
+  return makePiece(id, {
+    /**
+     * Hand the waiting trail lantern to the post.
+     *
+     * Takes no parameters. Returns the lantern root that finished loading.
+     * The lamp post uses this so the tray picture shows that lantern.
+     * Does not load or dispose the lantern.
+     */
+    lantern: () => lamp.root
+  });
 }
 
 /**
- * Loads the settled model for a piece. A hand-built piece has no file, so this returns
- * nothing and the plain picture stands.
+ * Load the settled model for a piece.
+ *
+ * `id` is the piece. Returns the loaded model, or null when the piece is
+ * hand-built and has no file, so the plain picture stands. Does not draw the
+ * picture.
  */
 async function loadModeled(id: PieceId): Promise<Object3D | null> {
   const model = pieceModel(id);

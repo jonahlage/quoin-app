@@ -6,6 +6,10 @@ const names = new Set(["star", "hairline", "register", "fist", "rule", "corner"]
 /**
  * Create an SVG element in the plate namespace and set the attributes it was
  * given.
+ *
+ * `name` is the SVG tag and `attrs` is the attributes to set. Returns the new
+ * element. Skips an attribute whose value is undefined. Does not attach the
+ * element to the page.
  */
 function el(name: string, attrs: Record<string, string>): SVGElement {
   const node = document.createElementNS(ns, name);
@@ -21,6 +25,9 @@ function el(name: string, attrs: Record<string, string>): SVGElement {
 
 /**
  * Draw the star plate: three rings and a small star in the middle.
+ *
+ * `svg` is the plate picture. Returns nothing. Appends the rings and the star.
+ * Does not add a caption.
  */
 function drawStar(svg: SVGElement): void {
   svg.append(
@@ -36,6 +43,9 @@ function drawStar(svg: SVGElement): void {
 
 /**
  * Draw a hairline rule with a short tick at each end.
+ *
+ * `svg` is the plate picture. Returns nothing. Appends the rule and the ticks.
+ * Does not add a caption.
  */
 function drawHairline(svg: SVGElement): void {
   svg.append(
@@ -46,6 +56,9 @@ function drawHairline(svg: SVGElement): void {
 
 /**
  * Draw a register mark: a circle, crosshairs, and a dot at the centre.
+ *
+ * `svg` is the plate picture. Returns nothing. Appends the mark. Does not add
+ * a caption.
  */
 function drawRegister(svg: SVGElement): void {
   svg.append(
@@ -58,6 +71,9 @@ function drawRegister(svg: SVGElement): void {
 /**
  * Draw a fist pointing along a bar, the manicule that marks a place in the
  * margin.
+ *
+ * `svg` is the plate picture. Returns nothing. Appends the fist. Does not add
+ * a caption.
  */
 function drawFist(svg: SVGElement): void {
   svg.append(
@@ -71,6 +87,9 @@ function drawFist(svg: SVGElement): void {
 
 /**
  * Draw a thick horizontal rule.
+ *
+ * `svg` is the plate picture. Returns nothing. Appends the rule. Does not add
+ * a caption.
  */
 function drawRule(svg: SVGElement): void {
   svg.append(el("rect", { x: "8", y: "22", width: "56", height: "4", fill: ink }));
@@ -78,6 +97,9 @@ function drawRule(svg: SVGElement): void {
 
 /**
  * Draw the crop marks that sit at the four corners of a plate.
+ *
+ * `svg` is the plate picture. Returns nothing. Appends the corner marks. Does
+ * not add a caption.
  */
 function drawCorner(svg: SVGElement): void {
   svg.append(el("path", {
@@ -89,7 +111,12 @@ function drawCorner(svg: SVGElement): void {
 }
 
 /**
- * The drawing for a named plate. An unknown name comes back as an empty picture.
+ * The drawing for a named plate.
+ *
+ * `plate` is the plate name. Returns an SVG picture. An unknown name comes
+ * back as an empty picture of the same size. The picture is hidden from
+ * assistive tech because the caption carries the words. Does not attach it to
+ * the page.
  */
 function plateSvg(plate: string): SVGElement {
   const svg = el("svg", {
@@ -117,8 +144,13 @@ function plateSvg(plate: string): SVGElement {
 }
 
 /**
- * Append a figure for a plate. The caption is set as text, including when it is
- * empty, and the plate name is never written out as HTML.
+ * Append a figure for a plate.
+ *
+ * `parent` is the element that receives the figure, `plate` is the plate name,
+ * and `caption` is the words under it. Returns nothing. The caption is set as
+ * text, including when it is empty, and the plate name is never written out as
+ * HTML. An unknown plate still gets a caption, with no drawing. Appends to
+ * `parent`.
  */
 export function appendPlate(parent: HTMLElement, plate: string, caption: string): void {
   const figure = document.createElement("figure");

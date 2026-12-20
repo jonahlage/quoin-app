@@ -17,8 +17,11 @@ export type SheetSpread = {
 };
 
 /**
- * The printer spreads for a booklet of 4, 8, or 16 pages. Each sheet carries the
- * four pages that sit together once the stack is folded and bound.
+ * The printer spreads for a booklet of 4, 8, or 16 pages.
+ *
+ * `pageCount` is the booklet size. Returns one spread per sheet. Each sheet
+ * carries the four pages that sit together once the stack is folded and bound.
+ * Throws when the page count is anything else. Does not draw the pages.
  */
 export function sheetsFor(pageCount: number): SheetSpread[] {
   if (pageCount !== 4 && pageCount !== 8 && pageCount !== 16) {
@@ -28,6 +31,8 @@ export function sheetsFor(pageCount: number): SheetSpread[] {
   const sheets: SheetSpread[] = [];
   const count = pageCount / 4;
   for (let s = 0; s < count; s++) {
+    // Outer sheet holds the first and last pages. Each inner sheet steps two
+    // pages in from both ends, which is how a folded signature is numbered.
     sheets.push({
       sheet: s,
       front: { left: pageCount - 2 * s, right: 1 + 2 * s },
@@ -40,7 +45,11 @@ export function sheetsFor(pageCount: number): SheetSpread[] {
 
 /**
  * Millimetres to shift a sheet toward the gutter so the thickness of the sheets
- * outside it still lines up. Sheet 0 is the outer sheet and does not move.
+ * outside it still lines up.
+ *
+ * `sheet` is the sheet index, with 0 as the outer sheet, and `thicknessMm` is
+ * the paper thickness. Returns the shift. Sheet 0 does not move. Does not
+ * apply the shift to a drawing.
  */
 export function shiftMm(sheet: number, thicknessMm: number): number {
   return sheet * thicknessMm;

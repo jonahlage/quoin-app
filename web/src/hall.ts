@@ -46,7 +46,6 @@ import {
 // The stones are large and rounded, with a dark mortar line.
 import wallStoneUrl from "../art/hall/stone-wall/stone-wall-rubble-b23a-tile.png"; // Darker, higher-contrast rubble with dark-brown mortar, so the walls match the fire wall.
 import wallStoneWarmUrl from "../art/hall/stone-wall/stone-wall-rubble-b22b-warm-tile.png"; // Darker stones and dark warm mortar on the walls beside the fireplace, so that side does not read pale.
-import breastStoneUrl from "../art/hall/stone-wall/stone-breast-tile.png";
 // Warm dark-oak pixel planks (generated, 20 cm boards, staggered joints) replacing the grey-ish wooden-floor-tile.png.
 import floorPlankUrl from "../art/hall/floor-planks-b21-tile.png"; // Longer boards, one butt joint per row, and a darker stain.
 // Smoked-oak pixel boards and beam grain (generated, same style as the furniture boards, much darker) so the ceiling
@@ -55,11 +54,12 @@ import ceilingBoardsUrl from "../art/hall/wooden-ceiling-beams/ceiling-smoked-oa
 import beamGrainUrl from "../art/hall/wooden-ceiling-beams/beam-smoked-oak-tile.png";
 import { outsideEarMix } from "./ambience-mix";
 import { buildOutside } from "./outside";
-import { canCross, doorApproach, doorLeafYaw, entryShows, findPlacedDoor, glassLeafYaw, type PlacedDoor } from "./door-entry.ts";
-import { findPlacedTable, framePoint, writingFrame } from "./writing-table.ts";
-import { attachSavedYard, tickSavedWater } from "./yard-scene.ts";
+import { canCross, doorApproach, doorView, DOOR_VIEW_PITCH, entryShows, fallbackFrontDoor, findPlacedDoor, placedHingeYaw, type PlacedDoor } from "./door-entry.ts";
+import { guideWalk, type GuidePlace } from "./cabin-guide.ts";
+import { deskFrame, framePoint, writingFrame } from "./writing-table.ts";
+import { aimNightMoon, attachSavedYard, showBuiltMoon, showPatioMoon, tickSavedGlow, tickSavedWater } from "./yard-scene.ts";
+import { holdArrivalCover } from "./arrival-cover.ts";
 import fireSpriteUrl from "../art/hall/fire.png";
-import deerHeadUrl from "../art/hall/deer-head-mount.png";
 // Plain deep-crimson woven rug: fine brick-weave stitches, a darker border band and a thin tan line, no medallion.
 // The border stays quiet: muted gold lines and a darker red edge, so it reads on the dark floor without a busy frame.
 import rugUrl from "../art/hall/rug/red-rug-woven-b21.png"; // Softer border: muted gold lines, and a darker red edge blended in so the frame stays quiet.
@@ -70,11 +70,14 @@ import pictureBUrl from "../art/hall/framed-pictures/framed-pictures-2.png";
 // grain, staggered end joints), generated seamless so furniture reads against the grey stone; beams stay dark.
 import honeyBoardsUrl from "../art/hall/honey-boards-tile.png";
 import { makeRoundTable, ROUND_TABLE_TOP } from "./round-table.ts";
+import { makeBookcase, SHELF_FRONT, SHELF_SHIFT_Z } from "./bookcase.ts";
+import { BREAST_FRONT_Z, CABIN_FIRE_INTENSITY, CABIN_FIRE_X, CABIN_FIRE_Z, MANTEL_Y, hearthStoneMaterial, makeCabinFire } from "./cabin-fire.ts";
+import { DOOR_HEAD, DOOR_JAMB, DOOR_OPEN_W, makeGlassDoors, setGlassOpen } from "./glass-doors.ts";
 import { makeWallLantern, WALL_LANTERN_LIGHT, WALL_LANTERN_W } from "./wall-lantern";
-import { tableIgnores } from "./stance-chrome";
+import { insideWalks, tableIgnores } from "./stance-chrome";
 import {
   BEDROOM_DOOR_X,
-  glassEntryBeats,
+  doorEntryBeats,
   doorThreshold,
   FRONT_DOOR_X,
   frontLook,
@@ -86,6 +89,7 @@ import {
   PAGE_FOV,
   PAGE_PITCH,
   PORCH_OUTER_X,
+  patioWalk,
   restPoint,
   ROOM,
   shelfLook,
@@ -110,14 +114,7 @@ import {
   HOVER_POP_S,
   SCROLL_LENGTH,
   SCROLL_RADIUS,
-  SHELF_BOARD_BOTTOM,
-  SHELF_BOARD_H,
   SHELF_COLS,
-  SHELF_DIVIDER_HALF,
-  SHELF_ROWS,
-  SHELF_TOP_BOARD,
-  SHELF_Z0,
-  SHELF_Z1,
   cubbyInnerHeight,
   draftSlotPositions,
   hoverBorderColor,
@@ -125,11 +122,13 @@ import {
   nextOpenSeat,
   nextSeatIn,
   shelfBayRanges,
-  shelfBoardY,
   shelfFloorTops,
   HOVER_OUT,
+  hoverPop,
 } from "./shelf-layout";
 import { carryPoint } from "./carry-shot";
+import { hoverLightAt } from "./hover-light";
+import { coinFlip } from "./coin-flip";
 import { DRINK_LIFT_MS, drinkPose } from "./drink";
 import {
   COIN_XZ,
@@ -142,7 +141,7 @@ import {
   SCROLL_XZ,
 } from "./table-layout";
 import { INK_BLOCK_GAP, INK_BODY_SIZE, INK_LINE_GAP, INK_PAD_X, INK_TITLE_SIZE, INK_TITLE_Y, inkAdvance, inkHit, inkReveal, inkScroll, layoutInk } from "./parchment";
-import { sealRollPose, sealUnrollPose } from "./seal-roll";
+import { knifeDrop, sealPress, sealRollPose, sealUnrollPose } from "./seal-roll";
 import { sendPose } from "./send-shot";
 
 /**
@@ -225,6 +224,8 @@ export type HallApi = {
   emptyAnchor: () => { left: number; top: number } | null;
   setWriting: (on: boolean) => void;
   view: () => HallView;
+  busy: () => boolean;
+  openId: () => string;
   ear: () => {
     x: number;
     y: number;
@@ -237,6 +238,8 @@ export type HallApi = {
     porch: number;
   };
   hasScroll: () => boolean;
+  showGuide: (place: GuidePlace) => Promise<void>;
+  cancelGuide: () => void;
   goStart: () => Promise<void>;
   removeOpen: () => void;
 };
@@ -269,7 +272,7 @@ const OPEN_SHEET_D = 1.02;
 const DRINK_MS = 30_000;
 
 type Place = "shelf" | "hand" | "table" | "raven";
-type Shot = "gate" | "establish" | "stand" | "shelf" | "table" | "window" | "raven" | "page" | "overhead";
+type Shot = "gate" | "establish" | "stand" | "shelf" | "table" | "window" | "page" | "overhead";
 
 type ScrollMesh = {
   id: string;
@@ -317,17 +320,33 @@ type TimedJob = {
   resolve: () => void;
 };
 
-type Job = WalkJob | TimedJob;
+type TurnJob = {
+  kind: "turn";
+  fromYaw: number;
+  toYaw: number;
+  start: number;
+  ms: number;
+  resolve: () => void;
+};
+
+type Job = WalkJob | TimedJob | TurnJob;
 
 /**
  * True when the visitor has asked the browser to reduce motion.
+ *
+ * Takes no parameters. Returns whether the reduce-motion media query matches.
+ * Reads the browser preference and does not change the page.
  */
 function reducedMotion(): boolean {
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
 /**
- * Resolves after ms milliseconds. A non-positive delay resolves at once.
+ * Resolves after a delay.
+ *
+ * `ms` is the wait in milliseconds. Returns a promise that settles when the
+ * delay ends. A non-positive delay resolves at once. Schedules a timeout when
+ * the delay is positive.
  */
 function wait(ms: number): Promise<void> {
   if (ms <= 0) {
@@ -340,8 +359,10 @@ function wait(ms: number): Promise<void> {
 }
 
 /**
- * The title shown on a shelf tip: trimmed, falling back to Untitled, and cut at 32
- * characters.
+ * The title shown on a shelf tip.
+ *
+ * `title` is the draft title. Returns the trimmed title, Untitled when it is
+ * blank, and at most 32 characters. Does not change the draft.
  */
 function clipTitle(title: string): string {
   const shown = title.trim().length > 0 ? title.trim() : "Untitled";
@@ -349,14 +370,23 @@ function clipTitle(title: string): string {
 }
 
 /**
- * True when the two floor points are within radius metres.
+ * True when two floor points are close.
+ *
+ * `from` and `to` are floor points. `radius` is the allowed distance in
+ * metres. Returns whether the points are within that radius. Does not move
+ * anything.
  */
 function within(from: XZ, to: XZ, radius: number): boolean {
   return Math.hypot(from.x - to.x, from.z - to.z) <= radius;
 }
 
 /**
- * A nearest-filtered canvas texture. The painter draws one tile of pixel art.
+ * A nearest-filtered canvas texture.
+ *
+ * `width` and `height` are the canvas size in pixels. `paint` draws one tile
+ * of pixel art. Returns the texture, set to repeat with nearest filtering and
+ * no mipmaps. Throws when the canvas has no 2d context. Creates a canvas and
+ * paints it.
  */
 function pixelTexture(
   width: number,
@@ -386,6 +416,10 @@ function pixelTexture(
 
 /**
  * The wax seal on a roll: a dark bird mark on a red disc.
+ *
+ * Takes no parameters. Returns a Lambert material with that painted map.
+ * Creates a canvas and paints the seal. A missing 2d context still returns a
+ * material, with an unpainted map.
  */
 function ravenSealMaterial(): MeshLambertMaterial {
   const canvas = document.createElement("canvas");
@@ -417,6 +451,10 @@ function ravenSealMaterial(): MeshLambertMaterial {
 
 /**
  * An open sheet with a roller and wooden knobs at the near and far edges.
+ *
+ * `pageMat` is the material for the page plane. Returns the group that holds
+ * the sheet, both rollers, the dowels, and the knobs. Builds those meshes and
+ * does not add the group to the scene.
  */
 function buildLaidScroll(pageMat: MeshLambertMaterial): Group {
   const group = new Group();
@@ -452,8 +490,12 @@ function buildLaidScroll(pageMat: MeshLambertMaterial): Group {
 }
 
 /**
- * A flat-shaded Lambert material. The map is omitted when there is none, so three.js does
- * not warn.
+ * A flat-shaded Lambert material.
+ *
+ * `color` is the base colour. `map` is an optional texture. `emissive` is an
+ * optional glow colour and defaults to black. Returns the material. The map
+ * is omitted when there is none, so three.js does not warn. Does not add the
+ * material to a mesh.
  */
 function lambert(color: number, map?: Texture, emissive?: number): MeshLambertMaterial {
   return new MeshLambertMaterial({
@@ -470,7 +512,11 @@ function lambert(color: number, map?: Texture, emissive?: number): MeshLambertMa
 // table edge, eye above the top, to fit the whole rack from plinth to crown.
 const SHELF_DOLLY = 0.6;
 /**
- * How far the camera eases back along its facing. Only the shelf shot dollies.
+ * How far the camera eases back along its facing.
+ *
+ * `shot` is the current camera shot. Returns SHELF_DOLLY for the shelf shot
+ * and 0 for every other shot. Does not move the camera. Only the shelf shot
+ * dollies, because the shelf stand cannot step away from the rack.
  */
 function backFor(shot: Shot): number {
   return shot === "shelf" ? SHELF_DOLLY : 0;
@@ -478,6 +524,10 @@ function backFor(shot: Shot): number {
 
 /**
  * Camera pitch for a shot, in radians. Positive looks down.
+ *
+ * `shot` is the current camera shot. Returns the pitch that shot uses. Does
+ * not change the camera. Each shot has its own pitch so the gable, the rack,
+ * the valley, or the page stays in frame.
  */
 function pitchFor(shot: Shot): number {
   if (shot === "table") {
@@ -516,7 +566,11 @@ function pitchFor(shot: Shot): number {
 }
 
 /**
- * Eye height in metres for a shot. The page and overhead shots stay under the lintel.
+ * Eye height in metres for a shot.
+ *
+ * `shot` is the current camera shot. Returns the eye height that shot uses.
+ * Does not move the camera. The page and overhead shots stay under the
+ * lintel. The shelf eye sits at the middle of the rack.
  */
 function eyeFor(shot: Shot): number {
   if (shot === "establish") {
@@ -556,6 +610,10 @@ function eyeFor(shot: Shot): number {
 
 /**
  * Vertical field of view in degrees for a shot.
+ *
+ * `shot` is the current camera shot. Returns the lens that shot uses. Does
+ * not change the camera. The shelf lens is wide so the whole rack stays in
+ * frame with the shelf dolly.
  */
 function fovFor(shot: Shot): number {
   if (shot === "establish") {
@@ -594,18 +652,22 @@ function fovFor(shot: Shot): number {
 }
 
 /**
- * Builds the hall in the stage canvas and returns the handle the desk uses to drive it.
- */
-/**
  * Gathers meshes already in the scene into the handmade room, and sends later
- * meshes there too. The built exterior, the saved shell, the visitor, and the
- * lights stay on the scene so the shell can be shown without the old room.
+ * meshes there too.
+ *
+ * `scene` is the hall scene. Returns the group named handmade-room. The built
+ * exterior, the saved shell, the visitor, and the lights stay on the scene so
+ * the shell can be shown without the old room. Replaces `scene.add` so later
+ * meshes land in that group unless they are named as yard, cabin, visitor,
+ * terrain, or a light.
  */
 function gatherHandmadeRoom(scene: Scene): Group {
   const room = new Group();
   room.name = "handmade-room";
   const addToScene = scene.add.bind(scene);
   for (const child of [...scene.children]) {
+    // The built cabin and the lights stay on the scene so the night sky can
+    // stay visible when the handmade room is hidden.
     if (child.name === "built-cabin" || child.type.endsWith("Light")) {
       continue;
     }
@@ -632,6 +694,16 @@ function gatherHandmadeRoom(scene: Scene): Group {
   return room;
 }
 
+/**
+ * Builds the hall in the stage canvas and returns the handle the desk uses to
+ * drive it.
+ *
+ * `stage` holds the hall canvas. `hooks` receives scroll, coin, sip, raven,
+ * view, frame, step, cricket, read, seal, caret, and door events. Returns the
+ * hall handle. Throws when the canvas is missing. Builds the room, attaches
+ * the saved yard, starts the render loop, and listens for pointer and wheel
+ * input.
+ */
 export function mountHall(stage: HTMLElement, hooks: HallHooks): HallApi {
   const found = stage.querySelector<HTMLCanvasElement>("#hall-view");
   if (!found) {
@@ -758,6 +830,9 @@ const WALL_PLATE_SIZE = 0.3;
 const CROSS_BEAM_Z: number[] = [-0.5, 2.4]; // splits the ceiling into ~3 m bays between the end-wall plates
   /**
    * Loads a tiling texture with mipmaps and linear filtering.
+   *
+   * `url` is the image to load. Returns the texture, set to repeat in sRGB.
+   * Starts the load. The image may still be empty when this returns.
    */
   function repeatTexture(url: string): Texture {
     const texture = new TextureLoader().load(url);
@@ -801,10 +876,9 @@ const CROSS_BEAM_Z: number[] = [-0.5, 2.4]; // splits the ceiling into ~3 m bays
   // moon), while those same lights make strong amber pools. Fill colours are warm so
   // the dim corners read brown-amber. Tuning: AMBIENT_LIGHT/_COLOR, HEMI_LIGHT/_SKY, FIRE_SPILL_DECAY,
   // MOON_LIGHT, and the per-light constants (LANTERN_LIGHT, FRONT_SCONCE_LIGHT, CHANDELIER_LIGHT, SHELF_CANDLE_LIGHT).
-  const FIRE_INTENSITY = 38;
+  // The hearth, its light, and its flames come from makeCabinFire.
   const FIRE_SPILL = 4.2;
   const FIRE_SPILL_DECAY = 1.9;
-  const FIRE_RANGE = 6.5; // smooth cutoff: the side and front walls fall out of the fire's pool
   const FIRE_SPILL_RANGE = 7;
   const AMBIENT_LIGHT = 0.3;
   const AMBIENT_COLOR = 0x7c6858;
@@ -846,12 +920,8 @@ const CROSS_BEAM_Z: number[] = [-0.5, 2.4]; // splits the ceiling into ~3 m bays
     patch.position.set(ROOM.east - 1.15, 0.028, WINDOW_Z);
     scene.add(patch);
   }
-  // Soft amber rather than deep orange: near-fire wood reads brown, the room stays warm. Tuning: FIRE_COLOR, SPILL_COLOR.
-  const FIRE_COLOR = 0xffb474;
+  // Soft amber rather than deep orange: near-fire wood reads brown, the room stays warm. Tuning: SPILL_COLOR.
   const SPILL_COLOR = 0xffc488;
-  const fireLight = new PointLight(FIRE_COLOR, FIRE_INTENSITY, FIRE_RANGE, 2);
-  fireLight.position.set(0.05, 0.62, ROOM.back + 1.35); // In front of the firebox, forward with the chimney. Lights the room without blowing out the lintel.
-  scene.add(fireLight);
   // Soft additive amber glow just under the ceiling boards in front of the chimney.
   // The beams hang below it, so only the planks between them pick up the warm light near the
   // fire. Tuning: CEILING_FIRE_GLOW (opacity, 0 = off), CEILING_FIRE_GLOW_SIZE (x, z metres).
@@ -923,6 +993,10 @@ const CROSS_BEAM_Z: number[] = [-0.5, 2.4]; // splits the ceiling into ~3 m bays
   // Scale each box face's 0..1 UVs by its size so the stone tile keeps one size in metres on every wall.
   /**
    * Scales each box face's UVs by its size so a tile keeps one size in metres.
+   *
+   * `geometry` is the box whose UVs are rewritten. `w`, `h`, and `d` are the
+   * box size in metres. `tileW` and `tileH` are the tile size and default to
+   * the wall tile. Returns nothing. Writes the UV attribute on `geometry`.
    */
   function worldUvs(
     geometry: BoxGeometry,
@@ -945,8 +1019,12 @@ const CROSS_BEAM_Z: number[] = [-0.5, 2.4]; // splits the ceiling into ~3 m bays
   }
 
   /**
-   * Adds an axis-aligned box. Stone and ceiling materials get world-scaled UVs; ceiling
-   * pieces are marked as the lid.
+   * Adds an axis-aligned box to the scene.
+   *
+   * `x`, `y`, and `z` are the centre. `w`, `h`, and `d` are the size.
+   * `material` defaults to the wall stone. Returns nothing. Stone and ceiling
+   * materials get world-scaled UVs. Ceiling pieces are marked as the lid.
+   * Adds the mesh to the scene.
    */
   function wall(
     x: number,
@@ -995,9 +1073,6 @@ const CROSS_BEAM_Z: number[] = [-0.5, 2.4]; // splits the ceiling into ~3 m bays
   wall(0.05, 2.55, ROOM.back - 0.12, 1.7, 1.5, 0.24, wallStoneWarm);
   // East wall opening for the glass doors: from the floor to just under the lintel, about as wide as the old
   // window, centred on WINDOW_Z. The timber frame lines the hole. Tuning: DOOR_OPEN_W, DOOR_JAMB, DOOR_HEAD.
-  const DOOR_OPEN_W = 1.56;
-  const DOOR_JAMB = 0.16;
-  const DOOR_HEAD = 2.44;
   const REVEAL_FACE_X = ROOM.east;
   const REVEAL_Z0 = WINDOW_Z - DOOR_OPEN_W / 2 - DOOR_JAMB;
   const REVEAL_Z1 = WINDOW_Z + DOOR_OPEN_W / 2 + DOOR_JAMB;
@@ -1090,417 +1165,38 @@ const CROSS_BEAM_Z: number[] = [-0.5, 2.4]; // splits the ceiling into ~3 m bays
     }
   }
 
-  const windowRoot = new Group();
+  const glassDoors = makeGlassDoors();
+  const windowRoot = glassDoors.root;
   windowRoot.userData.kind = "window";
   // Square to the wall, on the inner face. Local +x is outward. The frame fills the wall thickness and stands a
   // little proud into the room. Click target for the doors (same kind as the old window).
   windowRoot.position.set(ROOM.east, 0, WINDOW_Z);
   scene.add(windowRoot);
-  const WINDOW_FRAME_TINT = 0x66564a;
-  const frameMat = lambert(WINDOW_FRAME_TINT, beamTex);
-  const doorIron = lambert(0x5c5a5c);
-  const DOOR_DEPTH = 0.26;
-  const FRAME_X = 0.04; // centre of the jambs, in the wall, proud toward the room
-  /**
-   * One timber of the glass-door frame, in the window group's local space.
-   */
-  function frameBox(w: number, h: number, d: number, x: number, y: number, z: number): void {
-    const geometry = new BoxGeometry(w, h, d);
-    worldUvs(geometry, w, h, d, BEAM_TILE_W, BEAM_TILE_H);
-    const mesh = new Mesh(geometry, frameMat);
-    mesh.position.set(x, y, z);
-    windowRoot.add(mesh);
-  }
-  const jambZ = DOOR_OPEN_W / 2 + DOOR_JAMB / 2;
-  frameBox(DOOR_DEPTH, DOOR_HEAD + 0.12, DOOR_JAMB, FRAME_X, (DOOR_HEAD + 0.12) / 2, -jambZ);
-  frameBox(DOOR_DEPTH, DOOR_HEAD + 0.12, DOOR_JAMB, FRAME_X, (DOOR_HEAD + 0.12) / 2, jambZ);
-  frameBox(DOOR_DEPTH + 0.02, 0.2, DOOR_OPEN_W + DOOR_JAMB * 2 + 0.04, FRAME_X, DOOR_HEAD + 0.08, 0); // lintel
-  // Threshold in the frame, plus a sill that runs into the room so the meadow cannot show on the floor.
-  frameBox(DOOR_DEPTH + 0.06, 0.05, DOOR_OPEN_W + DOOR_JAMB * 2, FRAME_X - 0.02, 0.025, 0);
-  frameBox(0.62, 0.04, DOOR_OPEN_W + DOOR_JAMB * 2 + 0.12, -0.18, 0.02, 0);
-  // Old glass: a pale hint, not a dark filter, plus a faint reflection of sky and fire.
-  // Tuning: GLASS_OPACITY, GLASS_TINT, GLASS_REFLECT.
-  const GLASS_OPACITY = 0.06;
-  const GLASS_TINT = 0xd5e4f2;
-  const GLASS_REFLECT = 0.2;
-  const glass = new MeshBasicMaterial({
-    color: GLASS_TINT,
-    transparent: true,
-    opacity: GLASS_OPACITY,
-    depthWrite: false,
-    side: DoubleSide,
-    fog: false,
-  });
-  const glassReflect = new MeshBasicMaterial({
-    map: pixelTexture(4, 32, (ctx, w, h) => {
-      const g = ctx.createLinearGradient(0, 0, 0, h);
-      g.addColorStop(0, "rgba(186,214,236,0.85)");
-      g.addColorStop(0.42, "rgba(170,190,210,0.08)");
-      g.addColorStop(0.7, "rgba(255,176,96,0.28)");
-      g.addColorStop(1, "rgba(255,150,70,0.5)");
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, w, h);
-    }),
-    transparent: true,
-    opacity: GLASS_REFLECT,
-    depthWrite: false,
-    fog: false,
-  });
-
-  // Frost from the pane corners (tuning: WINDOW_FROST, opacity). Left at 0 so the glass stays clear.
-  const WINDOW_FROST: number = 0;
-  const frostTex = pixelTexture(35, 56, (ctx, w, h) => {
-    ctx.clearRect(0, 0, w, h);
-    const corners: Array<[number, number, number]> = [
-      [0, 0, 13],
-      [0, h, 15],
-      [w, h, 9],
-      [w, 0, 7],
-    ];
-    for (let y = 0; y < h; y += 1) {
-      for (let x = 0; x < w; x += 1) {
-        let a = 0;
-        for (const [cx, cy, r] of corners) {
-          const d = Math.hypot(x - cx, y - cy);
-          const n = ((x * 13 + y * 7) % 11) / 11; // ragged crystal edge
-          a = Math.max(a, 1 - d / (r * (0.75 + n * 0.5)));
-        }
-        if (a > 0) {
-          const sparkle = (x * 5 + y * 3) % 7 === 0 ? 0.25 : 0;
-          ctx.fillStyle = `rgba(222,236,255,${Math.min(0.9, a * 0.85 + sparkle).toFixed(3)})`;
-          ctx.fillRect(x, y, 1, 1);
-        }
-      }
-    }
-  });
-  const frostMat = new MeshBasicMaterial({
-    map: frostTex,
-    transparent: true,
-    opacity: WINDOW_FROST,
-    depthWrite: false,
-    side: DoubleSide,
-    fog: false,
-  });
-  // sign is +1 when the leaf grows toward +z from the hinge (the far door). Positive hinge yaw swings that
-  // leaf outward (+x). The near door uses the opposite sign and a negative yaw.
-  const DOOR_LEAF_W = DOOR_OPEN_W / 2 - 0.01;
-  const DOOR_LEAF_H = DOOR_HEAD - 0.07;
-  const DOOR_LEAF_BOTTOM = 0.05;
-  /**
-   * One glass-door leaf. sign is +1 when the leaf grows toward +z; positive hinge yaw swings
-   * it outward.
-   */
-  function makeDoor(hingeZ: number, sign: number): Group {
-    const hinge = new Group();
-    hinge.position.set(FRAME_X, 0, hingeZ);
-    const stile = 0.09;
-    const depth = 0.07;
-    const zMid = sign * (DOOR_LEAF_W / 2);
-    /**
-     * A timber stile or rail on the door leaf.
-     */
-    const bar = (w: number, h: number, d: number, x: number, y: number, z: number): void => {
-      const geometry = new BoxGeometry(w, h, d);
-      worldUvs(geometry, w, h, d, BEAM_TILE_W, BEAM_TILE_H);
-      const mesh = new Mesh(geometry, frameMat);
-      mesh.position.set(x, y, z);
-      hinge.add(mesh);
-    };
-    bar(depth, DOOR_LEAF_H, stile, 0, DOOR_LEAF_BOTTOM + DOOR_LEAF_H / 2, sign * (stile / 2));
-    bar(depth, DOOR_LEAF_H, stile, 0, DOOR_LEAF_BOTTOM + DOOR_LEAF_H / 2, sign * (DOOR_LEAF_W - stile / 2));
-    const railW = DOOR_LEAF_W - stile;
-    bar(depth, 0.16, railW, 0, DOOR_LEAF_BOTTOM + 0.08, zMid);
-    bar(depth, 0.12, railW, 0, DOOR_LEAF_BOTTOM + DOOR_LEAF_H - 0.06, zMid);
-    bar(depth, 0.08, railW, 0, DOOR_LEAF_BOTTOM + DOOR_LEAF_H * 0.46, zMid);
-    const paneW = railW - 0.02;
-    /**
-     * A glass pane and its faint reflection, facing into the room.
-     */
-    const addPane = (h: number, y: number): void => {
-      const pane = new Mesh(new PlaneGeometry(paneW, h), glass);
-      pane.rotation.y = -Math.PI / 2; // normal toward the room (-x)
-      pane.position.set(-0.005, y, zMid);
-      hinge.add(pane);
-      const reflect = new Mesh(new PlaneGeometry(paneW, h), glassReflect);
-      reflect.rotation.y = -Math.PI / 2;
-      reflect.position.set(-0.012, y, zMid);
-      hinge.add(reflect);
-    };
-    addPane(DOOR_LEAF_H * 0.42, DOOR_LEAF_BOTTOM + DOOR_LEAF_H * 0.72);
-    addPane(DOOR_LEAF_H * 0.32, DOOR_LEAF_BOTTOM + DOOR_LEAF_H * 0.24);
-    const handleY = 1.05;
-    const handleZ = sign * (DOOR_LEAF_W - stile / 2);
-    const backplate = new Mesh(new BoxGeometry(0.012, 0.16, 0.07), doorIron);
-    backplate.position.set(-depth / 2 - 0.008, handleY, handleZ);
-    hinge.add(backplate);
-    const ring = new Mesh(new TorusGeometry(0.055, 0.011, 6, 14), doorIron);
-    ring.rotation.y = Math.PI / 2;
-    ring.position.set(-depth / 2 - 0.03, handleY, handleZ);
-    hinge.add(ring);
-    windowRoot.add(hinge);
-    return hinge;
-  }
-
-  const hingeL = makeDoor(-DOOR_OPEN_W / 2, 1);
-  const hingeR = makeDoor(DOOR_OPEN_W / 2, -1);
   // Porch, hills, river, moon. The painted planes that used to sit just outside the window are gone.
   const { waterMaps, lanternAt, frontLanterns, sconceLights, smoke, pines } = buildOutside(scene);
   const handmadeRoom = gatherHandmadeRoom(scene);
   const yardReady = attachSavedYard(scene);
 
-  // Fieldstone chimney breast, brick-lined firebox with an iron grate, logs and fire.png flames,
-  // a thick timber mantel and the deer-head mount above. Centred on x 0.05 against the back wall.
-  // The fire light and flame flicker are fireLight and flames.
-  // Above the mantel the breast tapers up to the ceiling as one stone hood (HOOD_TOP_W, HOOD_SETBACK).
-  // The breast is wide, with a large opening and fire (FIRE_SCALE), and the firebox fills the opening in the wall
-  // so nothing behind it shows.
-  // Tuning: BREAST_W, FIREBOX_W/H, MANTEL_Y, BREAST_FRONT_Z, DEER_*, HOOD_*, MANTEL_ITEMS and the materials below.
-  const BREAST_W = 2.9;
-  const breastL = 0.05 - BREAST_W / 2;
-  const breastR = 0.05 + BREAST_W / 2;
-  const FIREBOX_W = 1.7;
-  const FIREBOX_H = 1.24;
-  const FIRE_SCALE = 1.25; // grate, logs, flames, embers and ash
-  const MANTEL_Y = 1.5; // underside of the mantel shelf
-  const BREAST_FRONT_Z = ROOM.back + 0.78;
-  const DEER_SIZE = 1.36; // width in metres (height follows the image)
-  const DEER_Y = 2.36;
-  const HOOD_TOP_W = 1.85; // chimney hood width at the ceiling (bottom is the full breast, BREAST_W)
-  const HOOD_SETBACK = 0.14; // how far the hood face leans back from bottom to top
-  // Chimney breast/hood/hearth: their own lighter dressed-grey stone tile (art/hall/stone-wall/stone-breast-tile.png,
-  // same stone layout as the wall tile, recoloured) laid at a bigger scale than the walls, so the chimney reads as a
-  // separate pale stone mass standing out of the darker rubble walls.
-  // Tuning: BREAST_TILE_W/H = metres per tile (bigger = bigger stones); BREAST_TINT / HEARTH_TINT multiply the texture.
-  const BREAST_TILE_W = 3.2;
-  const BREAST_TILE_H = 1.6;
-  const BREAST_TINT = 0x424249; // Neutral cool grey. Dark enough that the fire, not the stone colour, is what warms the breast.
-  const HEARTH_TINT = 0x48484c; // Cool grey, kept dark so the hearth matches the chimney.
-  const breastTex = new TextureLoader().load(breastStoneUrl);
-  breastTex.colorSpace = SRGBColorSpace;
-  breastTex.wrapS = RepeatWrapping;
-  breastTex.wrapT = RepeatWrapping;
-  breastTex.magFilter = NearestFilter;
-  breastTex.minFilter = LinearMipmapLinearFilter;
-  breastTex.generateMipmaps = true;
-  const hearthStone = lambert(HEARTH_TINT, breastTex);
-  const breastStone = lambert(BREAST_TINT, breastTex);
   const iron = lambert(0x2a2624);
-  // Firebox bricks: pixel bricks with dark mortar, a lit top edge and shadowed bottom per brick, warmer/brighter low
-  // down (heat) and sooted towards the top.
-  const brickTex = pixelTexture(64, 64, (ctx, w, h) => {
-    ctx.fillStyle = "#24140e";
-    ctx.fillRect(0, 0, w, h);
-    const tones = ["#6a2c1a", "#7a3420", "#5e2616", "#843a22", "#6e301c", "#5a2414"];
-    let k = 0;
-    for (let y = 0; y < h; y += 8) {
-      const offset = (y / 8) % 2 === 0 ? 0 : 8;
-      for (let x = -offset; x < w; x += 16) {
-        ctx.fillStyle = tones[k % tones.length] ?? "#6a2c1a";
-        k += 5;
-        ctx.fillRect(x + 1, y + 1, 15, 6);
-        ctx.fillStyle = "rgba(255,170,110,0.22)";
-        ctx.fillRect(x + 1, y + 1, 15, 1); // lit top edge
-        ctx.fillStyle = "rgba(0,0,0,0.3)";
-        ctx.fillRect(x + 1, y + 6, 15, 1); // shadowed bottom
-        if (k % 7 === 0) {
-          ctx.fillStyle = "rgba(0,0,0,0.25)";
-          ctx.fillRect(x + 4 + (k % 9), y + 3, 2, 1); // chip
-        }
-      }
-    }
-    const heat = ctx.createLinearGradient(0, h, 0, h * 0.4);
-    heat.addColorStop(0, "rgba(255,120,40,0.28)");
-    heat.addColorStop(1, "rgba(255,120,40,0)");
-    ctx.fillStyle = heat;
-    ctx.fillRect(0, 0, w, h);
-    const soot = ctx.createLinearGradient(0, 0, 0, h * 0.7);
-    soot.addColorStop(0, "rgba(8,5,3,0.8)");
-    soot.addColorStop(1, "rgba(10,6,4,0)");
-    ctx.fillStyle = soot;
-    ctx.fillRect(0, 0, w, h);
-  });
-  brickTex.wrapS = RepeatWrapping;
-  brickTex.wrapT = RepeatWrapping;
-  brickTex.repeat.set(2, 2);
-  brickTex.needsUpdate = true;
-  const brick = new MeshLambertMaterial({ map: brickTex, side: BackSide, flatShading: true, emissive: 0x2a0c04 }); // faint ember glow
+  const hearthStone = hearthStoneMaterial();
+  // The same hearth the builder places. The group origin is the hearth centre, so the room shifts it onto the north wall. The light stays on the scene, as it did before the room was gathered.
+  const cabinFire = makeCabinFire(woodDark);
+  cabinFire.root.position.set(CABIN_FIRE_X, 0, CABIN_FIRE_Z);
+  scene.add(cabinFire.root);
+  cabinFire.root.updateMatrixWorld(true);
+  scene.attach(cabinFire.light);
+  const fireLight = cabinFire.light;
+  const flames = cabinFire.flames;
+  const emberMat = cabinFire.emberMaterial;
 
-  /**
-   * A chimney or hearth box in world coordinates, textured at the breast's stone size.
-   */
-  function block(x0: number, x1: number, y0: number, y1: number, z0: number, z1: number, material = breastStone): void {
-    const w = x1 - x0;
-    const h = y1 - y0;
-    const d = z1 - z0;
-    const geometry = new BoxGeometry(w, h, d);
-    worldUvs(geometry, w, h, d, BREAST_TILE_W, BREAST_TILE_H);
-    const mesh = new Mesh(geometry, material);
-    mesh.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
-    scene.add(mesh);
-  }
-
-  const openL = 0.05 - FIREBOX_W / 2;
-  const openR = 0.05 + FIREBOX_W / 2;
-  const openTop = 0.06 + FIREBOX_H;
-  block(breastL - 0.15, breastR + 0.15, 0, 0.06, ROOM.back - 0.24, BREAST_FRONT_Z + 0.45, hearthStone); // hearth slab
-  block(breastL, openL, 0.06, MANTEL_Y, ROOM.back - 0.24, BREAST_FRONT_Z); // left jamb
-  block(openR, breastR, 0.06, MANTEL_Y, ROOM.back - 0.24, BREAST_FRONT_Z); // right jamb
-  block(openL, openR, openTop, MANTEL_Y, ROOM.back - 0.24, BREAST_FRONT_Z); // lintel
-  // Tapered hood: a box whose top face is pulled in (width) and back (front face), shaded flat by the material.
-  const hoodY0 = MANTEL_Y + 0.14;
-  const hoodY1 = 3.09; // ceiling underside
-  const hoodFront = BREAST_FRONT_Z - 0.12;
-  {
-    const w = BREAST_W;
-    const h = hoodY1 - hoodY0;
-    const d = hoodFront - (ROOM.back - 0.24);
-    const geometry = new BoxGeometry(w, h, d);
-    worldUvs(geometry, w, h, d, BREAST_TILE_W, BREAST_TILE_H);
-    const pos = geometry.getAttribute("position");
-    for (let i = 0; i < pos.count; i += 1) {
-      if (pos.getY(i) > 0) {
-        pos.setX(i, pos.getX(i) * (HOOD_TOP_W / w));
-        if (pos.getZ(i) > 0) {
-          pos.setZ(i, pos.getZ(i) - HOOD_SETBACK);
-        }
-      }
-    }
-    geometry.computeVertexNormals();
-    const hood = new Mesh(geometry, breastStone);
-    hood.position.set(0.05, (hoodY0 + hoodY1) / 2, (ROOM.back - 0.24 + hoodFront) / 2);
-    scene.add(hood);
-  }
-  // Front face z of the hood at height y (it leans back linearly).
-  /**
-   * Front face of the hood at height y. The face leans back from the mantel to the ceiling.
-   */
-  const hoodFaceZ = (y: number): number => hoodFront - HOOD_SETBACK * ((y - hoodY0) / (hoodY1 - hoodY0));
-  // Brick firebox: a box seen from inside (BackSide), a hair smaller than the opening so it never z-fights the jambs.
-  const firebox = new Mesh(new BoxGeometry(FIREBOX_W - 0.01, FIREBOX_H - 0.005, 0.6), brick);
-  firebox.position.set(0.05, 0.06 + FIREBOX_H / 2 + 0.0025, BREAST_FRONT_Z - 0.3);
-  scene.add(firebox);
-  // Thick timber mantel shelf in the beam grain.
-  const mantelGeometry = new BoxGeometry(BREAST_W + 0.3, 0.16, 0.36);
-  worldUvs(mantelGeometry, BREAST_W + 0.3, 0.16, 0.36, BEAM_TILE_W, BEAM_TILE_H);
-  const mantel = new Mesh(mantelGeometry, lambert(0xb8a490, beamTex));
-  mantel.position.set(0.05, MANTEL_Y + 0.07, BREAST_FRONT_Z - 0.09);
-  scene.add(mantel);
-
-  // Iron grate (two andirons and a front rail) with two logs.
-  const fireZ = BREAST_FRONT_Z - 0.3;
-  for (const x of [0.05 - 0.43 * FIRE_SCALE, 0.05 + 0.43 * FIRE_SCALE]) {
-    const andiron = new Mesh(new BoxGeometry(0.035, 0.2, 0.34), iron);
-    andiron.position.set(x, 0.16, fireZ);
-    scene.add(andiron);
-  }
-  const rail = new Mesh(new BoxGeometry(0.95 * FIRE_SCALE, 0.03, 0.03), iron);
-  rail.position.set(0.05, 0.2, fireZ + 0.16);
-  scene.add(rail);
-  for (const [dz, yaw, lift] of [[-0.08, 0.12, 0.03], [0.08, -0.18, 0], [0, 0.05, 0.12]] as const) {
-    const log = new Mesh(new CylinderGeometry(0.07 * FIRE_SCALE, 0.075 * FIRE_SCALE, 0.95 * FIRE_SCALE, 7), woodDark);
-    log.rotation.set(0, yaw, Math.PI / 2);
-    log.position.set(0.05, 0.18 + lift, fireZ + dz);
-    scene.add(log);
-  }
-
-  // Flames: fire.png sprites, additive and unlit so they glow; pivot at the base so the flicker (scale.y) grows upward.
-  const fireSpriteTex = new TextureLoader().load(fireSpriteUrl);
-  fireSpriteTex.colorSpace = SRGBColorSpace;
-  fireSpriteTex.minFilter = LinearMipmapLinearFilter;
-  fireSpriteTex.magFilter = LinearFilter;
-  const flameMat = new MeshBasicMaterial({
-    map: fireSpriteTex,
-    transparent: true,
-    depthWrite: false,
-    blending: AdditiveBlending,
-    toneMapped: false,
-    fog: false,
-  });
-  const flames: Mesh[] = [];
-  // Layered flames: a big back flame, two mids and two small licks in front (FLAME_LAYERS: x, size, dz).
-  const FLAME_LAYERS = [
-    [0.05, 0.86, -0.12],
-    [-0.25, 0.64, -0.04],
-    [0.36, 0.66, -0.05],
-    [-0.1, 0.48, 0.05],
-    [0.22, 0.46, 0.07],
-    [0.05, 0.4, 0.1],
-  ] as const;
-  for (const [fx, fsize, dz] of FLAME_LAYERS) {
-    const size = fsize * FIRE_SCALE;
-    const x = 0.05 + (fx - 0.05) * FIRE_SCALE;
-    const geometry = new PlaneGeometry(size, (size * 104) / 90);
-    geometry.translate(0, (size * 104) / 90 / 2, 0);
-    const flame = new Mesh(geometry, flameMat);
-    flame.position.set(x, 0.16, fireZ + dz);
-    scene.add(flame);
-    flames.push(flame);
-  }
-
-  // Ember bed under the logs (unlit, pulses with the fire) and an ash spill on the hearth in front of the opening.
-  const emberTex = pixelTexture(32, 16, (ctx, w, h) => {
-    ctx.fillStyle = "#1a0804";
-    ctx.fillRect(0, 0, w, h);
-    let seed = 77;
-    /**
-     * Next value in 0..1 from this texture's fixed seed.
-     */
-    const rand = (): number => {
-      seed = (seed * 16807) % 2147483647;
-      return seed / 2147483647;
-    };
-    const hot = ["#ff6a1a", "#ff9a2a", "#c83a10", "#ffd060", "#8a2408"];
-    for (let i = 0; i < 150; i += 1) {
-      ctx.fillStyle = hot[Math.floor(rand() * hot.length)] ?? "#ff6a1a";
-      ctx.fillRect(Math.floor(rand() * w), Math.floor(rand() * h), 1 + Math.floor(rand() * 2), 1);
-    }
-  });
-  const emberMat = new MeshBasicMaterial({ map: emberTex, toneMapped: false, fog: false });
-  const embers = new Mesh(new PlaneGeometry(1.05 * FIRE_SCALE, 0.42), emberMat);
-  embers.rotation.x = -Math.PI / 2;
-  embers.position.set(0.05, 0.075, fireZ);
-  scene.add(embers);
-  const ashTex = pixelTexture(32, 16, (ctx, w, h) => {
-    ctx.clearRect(0, 0, w, h);
-    let seed = 91;
-    /**
-     * Next value in 0..1 from this texture's fixed seed.
-     */
-    const rand = (): number => {
-      seed = (seed * 16807) % 2147483647;
-      return seed / 2147483647;
-    };
-    const greys = ["#6a6460", "#8a827a", "#4a4440", "#a49a90"];
-    for (let i = 0; i < 260; i += 1) {
-      // denser near the opening (top of the texture), thinning out onto the hearth
-      const y = Math.floor(Math.pow(rand(), 1.8) * h);
-      const x = Math.floor(w / 2 + (rand() - 0.5) * w * (0.55 + 0.45 * (1 - y / h)));
-      ctx.fillStyle = greys[Math.floor(rand() * greys.length)] ?? "#6a6460";
-      ctx.fillRect(x, y, 1, 1);
-    }
-  });
-  const ash = new Mesh(new PlaneGeometry(1.3 * FIRE_SCALE, 0.34), new MeshLambertMaterial({ map: ashTex, alphaTest: 0.5, color: 0x8c8884 }));
-  ash.rotation.x = -Math.PI / 2;
-  ash.position.set(0.05, 0.062, BREAST_FRONT_Z + 0.15);
-  scene.add(ash);
-
-  // Deer-head mount on the flue, lit by the room (alpha-tested cutout).
-  const deerTex = new TextureLoader().load(deerHeadUrl);
-  deerTex.colorSpace = SRGBColorSpace;
-  deerTex.minFilter = LinearMipmapLinearFilter;
-  deerTex.magFilter = LinearFilter;
-  const deer = new Mesh(
-    new PlaneGeometry(DEER_SIZE, (DEER_SIZE * 233) / 210),
-    new MeshLambertMaterial({ map: deerTex, alphaTest: 0.5 }),
-  );
-  deer.position.set(0.05, DEER_Y, hoodFaceZ(DEER_Y) + 0.03);
-  deer.rotation.x = -Math.atan2(HOOD_SETBACK, hoodY1 - hoodY0); // lie flat on the leaning hood
-  scene.add(deer);
-
-  // Wall decor: a wall lantern beside the window and two framed pictures either side of the hood.
-  // Cutouts from art/hall (alpha-tested, lit by the room). Tuning: LANTERN, PICTURES, LANTERN_LIGHT.
+  // Wall decor: a village lantern beside the window and two framed pictures either side of the hood.
+  // The pictures are cutouts from art/hall. Tuning: LANTERN, PICTURES, LANTERN_LIGHT.
   /**
    * A picture texture kept sharp enough for an alpha-tested cutout.
+   *
+   * `url` is the picture to load. Returns the texture in sRGB with mipmaps
+   * and linear filtering. Starts the load. The image may still be empty when
+   * this returns.
    */
   function cutoutTexture(url: string): Texture {
     const texture = new TextureLoader().load(url);
@@ -1509,7 +1205,7 @@ const CROSS_BEAM_Z: number[] = [-0.5, 2.4]; // splits the ceiling into ~3 m bays
     texture.magFilter = LinearFilter;
     return texture;
   }
-  // The wall sconce beside the patio doors. The same piece is used outside.
+  // The village lantern beside the patio doors. The same lantern is used outside.
   const LANTERN = { z: ROOM.back + 0.3, y: 1.86 };
   const wallLanterns: PointLight[] = [];
   const hearthLantern = makeWallLantern();
@@ -1531,6 +1227,19 @@ const CROSS_BEAM_Z: number[] = [-0.5, 2.4]; // splits the ceiling into ~3 m bays
     frame.position.set(picture.x, 1.86, ROOM.back + 0.01);
     scene.add(frame);
   }
+
+  const candleFlameTex = new TextureLoader().load(fireSpriteUrl);
+  candleFlameTex.colorSpace = SRGBColorSpace;
+  candleFlameTex.minFilter = LinearMipmapLinearFilter;
+  candleFlameTex.magFilter = LinearFilter;
+  const flameMat = new MeshBasicMaterial({
+    map: candleFlameTex,
+    transparent: true,
+    depthWrite: false,
+    blending: AdditiveBlending,
+    toneMapped: false,
+    fog: false,
+  });
 
   // Mantel dressing: two candles with small additive flames that flicker with the fire, and clay jars.
   // Tuning: MANTEL_ITEMS (x positions), colours below.
@@ -1679,6 +1388,7 @@ const CROSS_BEAM_Z: number[] = [-0.5, 2.4]; // splits the ceiling into ~3 m bays
   let frontDoorRaw = 0;
   let frontDoorGoal = 0;
   let entrySteady = false;
+  let entryFade = 0;
   let introduced = false;
   const frontDoor = new Group();
   frontDoor.userData.kind = "door";
@@ -1688,7 +1398,12 @@ const CROSS_BEAM_Z: number[] = [-0.5, 2.4]; // splits the ceiling into ~3 m bays
     front.rotation.y = Math.PI;
     scene.add(front);
     /**
-     * A box on the front-wall group, which is turned so local +z points into the hall.
+     * A box on the front-wall group, which is turned so local +z points into
+     * the hall.
+     *
+     * `w`, `h`, and `d` are the size. `x`, `y`, and `z` are the local centre.
+     * `material` is the box material. Returns the mesh. Builds the box, scales
+     * its UVs to the furniture tile, and adds it to the front-wall group.
      */
     const fbox = (w: number, h: number, d: number, x: number, y: number, z: number, material: MeshLambertMaterial | MeshLambertMaterial[]): Mesh => {
       const geometry = new BoxGeometry(w, h, d);
@@ -1742,6 +1457,10 @@ const CROSS_BEAM_Z: number[] = [-0.5, 2.4]; // splits the ceiling into ~3 m bays
     frontLeaf = hinge;
     /**
      * A box on the front-door leaf, in the hinge's local space.
+     *
+     * `w`, `h`, and `d` are the size. `x`, `y`, and `z` are the local centre.
+     * `material` is the box material. Returns the mesh. Builds the box, scales
+     * its UVs to the furniture tile, and adds it to the hinge.
      */
     const hbox = (w: number, h: number, d: number, x: number, y: number, z: number, material: MeshLambertMaterial): Mesh => {
       const geometry = new BoxGeometry(w, h, d);
@@ -1919,8 +1638,6 @@ const CROSS_BEAM_Z: number[] = [-0.5, 2.4]; // splits the ceiling into ~3 m bays
   // Antler candle ring over the table: an iron hoop on three chains from a ceiling hook, four bone antlers with tines
   // curling up and out, six candles (flames join the mantel flicker) and a soft warm light on the tabletop. Hung high
   // so it sits above the deer head in the default view. Tuning: CHANDELIER_Y, CHANDELIER_R, CHANDELIER_LIGHT.
-  const SHELF_CLUTTER_SCALE = 1.0; // Fits under the ceiling. A larger scale collides with the crown.
-const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf face
   // High, over the front of the table, so from the stand it sits at the top of the
   // frame instead of hanging over the deer and hood. Tuning: CHANDELIER_Y (ring height), CHANDELIER_Z (offset in z).
   const CHANDELIER_Y = 2.8;
@@ -1952,8 +1669,12 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
     const boneTip = lambert(0xe8dcc0, undefined, 0x1a140a);
     // One antler: a beam of short segments bending up and outwards from the hoop, with two tines.
     /**
-     * One tapering bone of an antler. The returned joint's end is where the next segment
-     * attaches.
+     * One tapering bone of an antler.
+     *
+     * `parent` is the joint this bone hangs from. `length` is the bone length.
+     * `r0` and `r1` are the radii at the start and the tip. `material` is the
+     * bone material. Returns the joint. The joint's end is where the next
+     * segment attaches. Adds the joint to `parent`.
      */
     const addSegment = (parent: Object3D, length: number, r0: number, r1: number, material: MeshLambertMaterial): Object3D => {
       const joint = new Object3D();
@@ -2028,7 +1749,12 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
     const back = ROOM.back;
     const front = back + CABINET_D;
     /**
-     * A cabinet box. x is relative to this cabinet's centre.
+     * A cabinet box.
+     *
+     * `w`, `h`, and `d` are the size. `x` is relative to this cabinet's
+     * centre. `y` and `z` are world coordinates. `material` is the box
+     * material. Returns nothing. Builds the box, scales its UVs, and adds it
+     * to the scene.
      */
     const part = (w: number, h: number, d: number, x: number, y: number, z: number, material: MeshLambertMaterial): void => {
       const geometry = new BoxGeometry(w, h, d);
@@ -2154,8 +1880,12 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   // One hand-hewn beam along z, centred on the origin: an 8-sided chamfered box with no end caps (they sit in the walls).
   // Grain (u) runs along the length; v follows the perimeter. Each end's profile wobbles a few mm so it isn't machine-straight.
   /**
-   * One hand-hewn beam along z, centred on the origin: chamfered sides, grain along the
-   * length, no end caps.
+   * One hand-hewn beam along z, centred on the origin.
+   *
+   * `w` and `h` are the beam width and height. `c` is the chamfer. `length` is
+   * the span along z. `shade` is the base tone. `rand` jitters the ends and
+   * the face tones. Returns the geometry, with chamfered sides, grain along
+   * the length, and no end caps. Does not add the beam to the scene.
    */
   function hewnBeam(
     w: number,
@@ -2223,7 +1953,10 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
     const spacing = (ROOM_W - 0.24) / BEAM_COUNT;
     let seed = 20261030;
     /**
-     * A signed jitter in -amount..amount, from the beam seed.
+     * A signed jitter from the beam seed.
+     *
+     * `amount` is the largest absolute jitter. Returns a value in
+     * `-amount..amount`. Advances the beam seed.
      */
     const rand = (amount: number): number => {
       seed = (seed * 16807) % 2147483647;
@@ -2234,7 +1967,11 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
     const uvs: number[] = [];
     const colors: number[] = [];
     /**
-     * Bakes a member into the merged ceiling mesh and drops its geometry.
+     * Bakes a member into the merged ceiling mesh.
+     *
+     * `geometry` is the member. `matrix` places it. Returns nothing. Applies
+     * the matrix, copies the attributes into the merged buffers, and disposes
+     * the member geometry.
      */
     const add = (geometry: BufferGeometry, matrix: Matrix4): void => {
       geometry.applyMatrix4(matrix);
@@ -2247,7 +1984,12 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
 
     // One timber member centred on (cx, cz), top flush with the ceiling, running along z (or x when alongX).
     /**
-     * One timber centred on (cx, cz), top flush with the ceiling, along z or along x.
+     * One timber centred on a ceiling point, top flush with the ceiling.
+     *
+     * `cx` and `cz` are the centre. `len` is the span. `alongX` runs the
+     * timber along x when true, otherwise along z. `width` and `height` are
+     * the timber size. Returns nothing. Builds a round log or a hewn beam,
+     * jitters its pose, and bakes it into the merged ceiling mesh.
      */
     const member = (cx: number, cz: number, len: number, alongX: boolean, width: number, height: number): void => {
       const shade = 1 + rand(0.06);
@@ -2306,318 +2048,14 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
     scene.add(beamMesh);
   }
 
-  const shelf = new Group();
+  // The same rack the builder places. Local coordinates stay put so the scrolls keep their cubbies, and the group shifts to the west wall.
+  const shelfCase = makeBookcase({ beam: beamTex, honey: honeyTex, iron, wax: waxCandle, flame: flameMat });
+  const shelf = shelfCase.root;
   shelf.userData.kind = "shelf";
-  scene.add(shelf);
-  // Timber bookcase (beam grain) with plinth, cornice, shelf lips and a centre divider
-  // making two bays. It stands flush against the west wall: the case keeps its local coordinates and the
-  // group is shifted by SHELF_WALL_SHIFT so the back panel touches the wall's inner face. Shelves are empty
-  // until the user has drafts; those lie long-ways along the wall, ribbon toward the room (layoutShelf).
-  // Tuning: SHELF_TINT, SHELF_BACK_TINT, SHELF_WALL_SHIFT, SHELF_ROWS x SHELF_COLS cubbies.
-  const SHELF_TINT = 0xb08c64; // Lighter, warmer timber so the empty rack holds its own against the stone.
-  const SHELF_BACK_TINT = 0x5e5248; // Darker timber for the back of the case.
-  // The rack still reaches the wall plate (top board SHELF_TOP_BOARD, crown top 2.78 just under the 2.79 plate).
-  // Two columns by three rows, large cubbies, one roll in each. Drafts lie long-ways along the
-  // wall and stack front-to-back (shelf-layout). Boards stay 7 cm. The case stays empty until drafts exist.
-  const SHELF_SIDE_TOP = SHELF_TOP_BOARD + 0.08;
-  const SHELF_WALL_SHIFT = ROOM.west - -2.42;
-  // The whole rack sits SHELF_SHIFT_Z further back along the wall (hall-frame's shelfStand and shelfLook follow) so
-  // more of it is in the stand view. -0.26 keeps the cross beam (world z -0.5) in the gap in the top clutter.
-  const SHELF_SHIFT_Z = -0.26;
-  shelf.position.x = SHELF_WALL_SHIFT;
+  shelf.position.x = ROOM.west - -2.42;
   shelf.position.z = SHELF_SHIFT_Z;
-  const shelfMat = lambert(SHELF_TINT, beamTex); // Beam grain, so the case is not the orange honey planks.
-  const shelfBackMat = lambert(SHELF_BACK_TINT, beamTex);
-  // Cubby interiors: a dark, joint-free long-grain board texture (no plank butt joints, so it does not read as floor)
-  // on every face inside the rack, darker still on the back boards, plus soft occlusion gradients in each cubby.
-  // Tuning: SHELF_INNER_TINT, SHELF_INNER_BACK_TINT, SHELF_AO (0 = off).
-  const SHELF_INNER_TINT = 0x5a4a3e; // Dark wood on the inside faces of each cubby.
-  const SHELF_INNER_BACK_TINT = 0x54381e; // Warm wood on the cubby backs, so the recesses are not black holes.
-  const SHELF_AO = 0.85; // Deep occlusion in each cubby.
-  const innerGrainTex = pixelTexture(32, 32, (ctx, w, h) => {
-    ctx.fillStyle = "#7a5638";
-    ctx.fillRect(0, 0, w, h);
-    const streaks = ["#6a4a30", "#845e3e", "#5e4028", "#8a6444"];
-    for (let k = 0; k < 26; k += 1) {
-      ctx.fillStyle = streaks[k % streaks.length] ?? "#6a4a30";
-      ctx.fillRect((k * 13) % w, (k * 7) % h, 6 + ((k * 5) % 12), 1);
-    }
-    ctx.fillStyle = "#4a3222";
-    ctx.fillRect(0, 15, w, 1); // one faint board seam, along the grain only
-  });
-  innerGrainTex.wrapS = RepeatWrapping;
-  innerGrainTex.wrapT = RepeatWrapping;
-  innerGrainTex.needsUpdate = true;
-  const shelfInnerMat = lambert(SHELF_INNER_TINT, innerGrainTex);
-  const shelfInnerBackMat = lambert(SHELF_INNER_BACK_TINT, innerGrainTex);
-  // Box face order: +x (room), -x, +y, -y, +z, -z.
-  const boardFaces = [shelfMat, shelfInnerMat, shelfInnerMat, shelfInnerMat, shelfMat, shelfMat];
-  const dividerFaces = [shelfMat, shelfInnerMat, shelfMat, shelfMat, shelfInnerMat, shelfInnerMat];
-  /**
-   * A box on the shelf group, from corner to corner in the rack's local coordinates.
-   */
-  function shelfBox(
-    x0: number,
-    x1: number,
-    y0: number,
-    y1: number,
-    z0: number,
-    z1: number,
-    material: MeshLambertMaterial | MeshLambertMaterial[] = shelfMat,
-  ): void {
-    const w = x1 - x0;
-    const h = y1 - y0;
-    const d = z1 - z0;
-    const geometry = new BoxGeometry(w, h, d);
-    worldUvs(geometry, w, h, d, FURNITURE_TILE_W, FURNITURE_TILE_H);
-    const mesh = new Mesh(geometry, material);
-    mesh.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
-    shelf.add(mesh);
-  }
-
-  // Shallow scroll rack (local x: back panel -2.42..-2.34 on the wall, front at SHELF_FRONT): 40 cm deep cubbies, thin
-  // boards and dividers, a stepped crown cornice and plinth, and iron straps across the side fronts.
-  const SHELF_FRONT = -1.58; // a little deeper than -1.72 so each cubby has more room behind the rolls
-  const back = -2.34;
-  shelfBox(-2.42, back, 0, SHELF_SIDE_TOP, SHELF_Z0 - 0.04, SHELF_Z1 + 0.04, shelfInnerBackMat); // back panel
-  shelfBox(-2.37, SHELF_FRONT, 0, SHELF_SIDE_TOP, SHELF_Z0 - 0.09, SHELF_Z0, [shelfMat, shelfMat, shelfMat, shelfMat, shelfInnerMat, shelfMat]); // sides
-  shelfBox(-2.37, SHELF_FRONT, 0, SHELF_SIDE_TOP, SHELF_Z1, SHELF_Z1 + 0.09, [shelfMat, shelfMat, shelfMat, shelfMat, shelfMat, shelfInnerMat]);
-  shelfBox(-2.36, SHELF_FRONT - 0.02, 0, 0.2, SHELF_Z0, SHELF_Z1, shelfBackMat); // plinth
-  shelfBox(SHELF_FRONT - 0.04, SHELF_FRONT + 0.0, 0, 0.12, SHELF_Z0 - 0.11, SHELF_Z1 + 0.11); // kick board
-  // Cubby grid: SHELF_ROWS rows between the bottom (y 0.26) and top (SHELF_TOP_BOARD) boards, SHELF_COLS columns across z.
-  const shelfFloors: number[] = []; // top face of each cubby's floor board
-  const SHELF_RAIL_DROP = 0.05;
-  const SHELF_POST_OUT = 0.07; // How far the front posts and rails stand proud, so the empty rack reads as a heavy timber case.
-  const shelfBays = shelfBayRanges(); // inner z range of each column
-  for (let k = 0; k <= SHELF_ROWS; k += 1) {
-    const y = shelfBoardY(k);
-    shelfBox(back, SHELF_FRONT, y - SHELF_BOARD_H, y + SHELF_BOARD_H, SHELF_Z0, SHELF_Z1, boardFaces); // boards
-    // Heavy face-frame rail, proud of the case and flush with the posts, so the empty rack reads as
-    // a solid timber case instead of a lattice of lit board edges. Tuning: SHELF_RAIL_DROP (below the board).
-    // The rail top sits 1 cm below the cubby floor, so drafts in the upper rows show fully from below.
-    shelfBox(SHELF_FRONT - 0.012, SHELF_FRONT + SHELF_POST_OUT, y - SHELF_BOARD_H - SHELF_RAIL_DROP, y + SHELF_BOARD_H - 0.01, SHELF_Z0 - 0.02, SHELF_Z1 + 0.02); // face rail
-    if (k < SHELF_ROWS) {
-      shelfFloors.push(y + SHELF_BOARD_H);
-    }
-  }
-  const colW = (SHELF_Z1 - SHELF_Z0) / SHELF_COLS;
-  for (let j = 1; j < SHELF_COLS; j += 1) {
-    const z0 = SHELF_Z0 + j * colW;
-    shelfBox(back, SHELF_FRONT - 0.005, SHELF_BOARD_BOTTOM, SHELF_TOP_BOARD, z0 - SHELF_DIVIDER_HALF, z0 + SHELF_DIVIDER_HALF, dividerFaces);
-  }
-  // Heavy front posts standing SHELF_POST_OUT proud of the case, flush with the frieze: wide ones
-  // on the side fronts and narrower ones on each divider front, so the rack reads as a heavy timber case.
-  // Tuning: SHELF_POST_OUT (projection), SHELF_SIDE_POST_W / SHELF_MID_POST_W (widths along the wall).
-  const SHELF_SIDE_POST_W = 0.22; // Width of the end posts along the wall.
-  const SHELF_MID_POST_W = 0.14; // Width of the posts on the dividers.
-  shelfBox(SHELF_FRONT - 0.01, SHELF_FRONT + SHELF_POST_OUT, 0.12, SHELF_SIDE_TOP, SHELF_Z0 - 0.1, SHELF_Z0 - 0.1 + SHELF_SIDE_POST_W);
-  shelfBox(SHELF_FRONT - 0.01, SHELF_FRONT + SHELF_POST_OUT, 0.12, SHELF_SIDE_TOP, SHELF_Z1 + 0.1 - SHELF_SIDE_POST_W, SHELF_Z1 + 0.1);
-  // Raised field panels on the two end posts (an upper and a lower field, lighter timber, proud of the post
-  // face but under the iron straps), so the rack's ends read as panelled cabinetry. The ends' outer faces point at the
-  // walls and never face the default camera, so the panels go on the post fronts. Tuning: SHELF_END_PANEL_TINT.
-  const SHELF_END_PANEL_TINT = 0x8a6c50;
-  const shelfEndPanelMat = lambert(SHELF_END_PANEL_TINT, honeyTex);
-  for (const [p0, p1] of [[SHELF_Z0 - 0.1, SHELF_Z0 - 0.1 + SHELF_SIDE_POST_W], [SHELF_Z1 + 0.1 - SHELF_SIDE_POST_W, SHELF_Z1 + 0.1]] as const) {
-    for (const [y0, y1] of [[0.34, 1.32], [1.42, SHELF_SIDE_TOP - 0.2]] as const) {
-      shelfBox(SHELF_FRONT + SHELF_POST_OUT, SHELF_FRONT + SHELF_POST_OUT + 0.008, y0, y1, p0 + 0.045, p1 - 0.045, shelfEndPanelMat);
-    }
-  }
-  for (let j = 1; j < SHELF_COLS; j += 1) {
-    const zc = SHELF_Z0 + j * colW;
-    shelfBox(SHELF_FRONT - 0.01, SHELF_FRONT + SHELF_POST_OUT, 0.12, SHELF_SIDE_TOP, zc - SHELF_MID_POST_W / 2, zc + SHELF_MID_POST_W / 2);
-  }
-  // Soft occlusion per cubby: a gradient on the back boards (darkest under the shelf above) and on the floor (darkest at
-  // the back), multiplied over the wood so the cubbies read as recesses rather than lit boxes.
-  if (SHELF_AO > 0) {
-    const aoBackTex = pixelTexture(4, 32, (ctx, w, h) => {
-      const g = ctx.createLinearGradient(0, 0, 0, h);
-      g.addColorStop(0, "rgba(0,0,0,1)");
-      g.addColorStop(0.55, "rgba(0,0,0,0.45)");
-      g.addColorStop(1, "rgba(0,0,0,0.2)");
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, w, h);
-    });
-    const aoFloorTex = pixelTexture(32, 4, (ctx, w, h) => {
-      const g = ctx.createLinearGradient(0, 0, w, 0);
-      g.addColorStop(0, "rgba(0,0,0,0.9)");
-      g.addColorStop(1, "rgba(0,0,0,0.4)"); // The front of each floor stays dim, so firelight does not turn it into a bright stripe.
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, w, h);
-    });
-    const aoBackMat = new MeshBasicMaterial({ map: aoBackTex, transparent: true, opacity: SHELF_AO, depthWrite: false });
-    // A faint warm glow low in each cubby's back (firelight caught in the recess), so the empty rack reads
-    // as warm wood rather than black holes. Additive, drawn over the occlusion. Tuning: SHELF_GLOW (0 = off).
-    const SHELF_GLOW = 0.55; // Warmth of the firelight caught on the cubby backs.
-    const glowTex = pixelTexture(16, 16, (ctx, w, h) => {
-      const g = ctx.createLinearGradient(0, h, 0, 0); // even wash across the cubby: warm low, fading upward
-      g.addColorStop(0, "rgba(255,150,70,1)");
-      g.addColorStop(0.5, "rgba(255,130,60,0.45)");
-      g.addColorStop(1, "rgba(255,120,50,0)");
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, w, h);
-    });
-    const glowMat = new MeshBasicMaterial({ map: glowTex, transparent: true, opacity: SHELF_GLOW, depthWrite: false, blending: AdditiveBlending });
-    const aoFloorMat = new MeshBasicMaterial({ map: aoFloorTex, transparent: true, opacity: SHELF_AO * 0.8, depthWrite: false });
-    const rowH = (SHELF_TOP_BOARD - SHELF_BOARD_BOTTOM) / SHELF_ROWS;
-    for (const floorY of shelfFloors) {
-      const innerH = rowH - 2 * SHELF_BOARD_H;
-      for (const [z0, z1] of shelfBays) {
-        const aoBack = new Mesh(new PlaneGeometry(z1 - z0, innerH), aoBackMat);
-        aoBack.rotation.y = Math.PI / 2; // faces +x (the room)
-        aoBack.position.set(back + 0.002, floorY + innerH / 2, (z0 + z1) / 2);
-        shelf.add(aoBack);
-        if (SHELF_GLOW > 0) {
-          const glow = new Mesh(new PlaneGeometry(z1 - z0, innerH), glowMat);
-          glow.rotation.y = Math.PI / 2;
-          glow.position.set(back + 0.004, floorY + innerH / 2, (z0 + z1) / 2);
-          shelf.add(glow);
-        }
-        const aoFloor = new Mesh(new PlaneGeometry(SHELF_FRONT - back, z1 - z0), aoFloorMat);
-        aoFloor.rotation.x = -Math.PI / 2;
-        aoFloor.position.set((back + SHELF_FRONT) / 2, floorY + 0.002, (z0 + z1) / 2);
-        shelf.add(aoFloor);
-      }
-    }
-  }
-  // Stepped crown cornice, kept bold within the same height (it must stay under the wall plate and cross beam):
-  // a frieze board, a deep cornice projecting SHELF_CROWN_OUT past the case with dentil blocks under its front edge,
-  // and a capping board. Tuning: SHELF_CROWN_OUT, SHELF_DENTIL_PITCH.
-  const SHELF_CROWN_OUT = 0.15;
-  const SHELF_DENTIL_PITCH = 0.09;
-  // A lighter crown (frieze and cornice) so the rack's top reads against the dark ceiling. Tuning: SHELF_CROWN_TINT.
-  const SHELF_CROWN_TINT = 0xc8a070;
-  const shelfCrownMat = lambert(SHELF_CROWN_TINT, beamTex);
-  shelfBox(-2.42, SHELF_FRONT + Math.max(0.04, SHELF_POST_OUT), SHELF_SIDE_TOP, SHELF_SIDE_TOP + 0.06, SHELF_Z0 - 0.14, SHELF_Z1 + 0.14, shelfCrownMat); // Frieze, flush with the deeper posts.
-  shelfBox(-2.42, SHELF_FRONT + SHELF_CROWN_OUT, SHELF_SIDE_TOP + 0.06, SHELF_SIDE_TOP + 0.11, SHELF_Z0 - 0.09 - SHELF_CROWN_OUT, SHELF_Z1 + 0.09 + SHELF_CROWN_OUT, shelfCrownMat); // cornice
-  shelfBox(-2.42, SHELF_FRONT + SHELF_CROWN_OUT - 0.03, SHELF_SIDE_TOP + 0.11, SHELF_SIDE_TOP + 0.14, SHELF_Z0 - 0.06 - SHELF_CROWN_OUT, SHELF_Z1 + 0.06 + SHELF_CROWN_OUT, shelfBackMat); // cap
-  for (let z = SHELF_Z0 - 0.08; z <= SHELF_Z1 + 0.08; z += SHELF_DENTIL_PITCH) {
-    shelfBox(SHELF_FRONT + 0.04, SHELF_FRONT + 0.1, SHELF_SIDE_TOP + 0.025, SHELF_SIDE_TOP + 0.06, z - 0.022, z + 0.022, shelfBackMat); // dentil
-  }
-  // Edge highlights (pixel-art lit edges): thin pale-honey strips proud of the worn front edges (each board lip's top,
-  // both side fronts, each crown step) so the dark rack's outline reads against the stone.
-  // Tuning: SHELF_EDGE_TINT (texture multiplier), SHELF_EDGE_W (strip thickness).
-  const SHELF_EDGE_TINT = 0xf4e0c8; // Pale honey for the lit edges of the rack.
-  const SHELF_EDGE_W = 0.02; // Thickness of those lit edge strips.
-  const shelfEdgeMat = lambert(SHELF_EDGE_TINT, honeyTex);
-  for (let k = 0; k <= SHELF_ROWS; k += 1) {
-    const y = shelfBoardY(k);
-    // The lip strip tops out inside the face rail (rail top is y + SHELF_BOARD_H - 0.01), so no lit sliver of
-    // honey shows above each rail in the empty rack.
-    shelfBox(SHELF_FRONT + 0.008, SHELF_FRONT + 0.016, y + SHELF_BOARD_H - 0.012 - SHELF_EDGE_W, y + SHELF_BOARD_H - 0.012, SHELF_Z0 - 0.02, SHELF_Z1 + 0.02, shelfEdgeMat);
-  }
-  // Subtle worn highlights along the top front edge of each face rail (a dimmer honey than the side edges),
-  // so the empty rack's rows read as timber without the old bright lines. Tuning: SHELF_RAIL_EDGE_TINT.
-  const SHELF_RAIL_EDGE_TINT = 0x9a7a5a;
-  const shelfRailEdgeMat = lambert(SHELF_RAIL_EDGE_TINT, honeyTex);
-  for (let k = 0; k <= SHELF_ROWS; k += 1) {
-    const top = shelfBoardY(k) + SHELF_BOARD_H - 0.01;
-    shelfBox(SHELF_FRONT + SHELF_POST_OUT - 0.012, SHELF_FRONT + SHELF_POST_OUT + 0.003, top - 0.014, top + 0.002, SHELF_Z0 + 0.08, SHELF_Z1 - 0.08, shelfRailEdgeMat);
-  }
-  for (const [z0, z1] of [[SHELF_Z0 - 0.102, SHELF_Z0 - 0.102 + SHELF_EDGE_W], [SHELF_Z1 + 0.102 - SHELF_EDGE_W, SHELF_Z1 + 0.102]]) {
-    shelfBox(SHELF_FRONT + SHELF_POST_OUT - 0.004, SHELF_FRONT + SHELF_POST_OUT + 0.004, 0.12, SHELF_SIDE_TOP, z0, z1, shelfEdgeMat);
-  }
-  for (const [front, y, z0, z1] of [
-    [SHELF_FRONT + Math.max(0.04, SHELF_POST_OUT), SHELF_SIDE_TOP + 0.025, SHELF_Z0 - 0.14, SHELF_Z1 + 0.14],
-    [SHELF_FRONT + SHELF_CROWN_OUT, SHELF_SIDE_TOP + 0.11, SHELF_Z0 - 0.09 - SHELF_CROWN_OUT, SHELF_Z1 + 0.09 + SHELF_CROWN_OUT],
-  ]) {
-    shelfBox(front - 0.004, front + 0.004, y - SHELF_EDGE_W, y + 0.002, z0, z1, shelfEdgeMat);
-  }
-  // Shelf-top clutter on the crown (top face y 2.47, local x -2.42..-1.87): a candle in an iron holder, a small
-  // iron-banded chest, a drinking horn on a little rest and two leather books. Decorative only.
-  {
-    // The crown sits just under the wall plate, and the cross beam crosses above it,
-    // so the clutter stands on the front strip of the crown and clear of the beam.
-    const topY = SHELF_SIDE_TOP + 0.14;
-    const midX = SHELF_FRONT - 0.08; // on the front strip of the (deeper) crown
-    // Scaled up about its own base so it reads above the crown lip from the room.
-    const clutter = new Group();
-    clutter.scale.setScalar(SHELF_CLUTTER_SCALE);
-    clutter.position.set(midX * (1 - SHELF_CLUTTER_SCALE) + 0.05, topY * (1 - SHELF_CLUTTER_SCALE), 0);
-    shelf.add(clutter);
-    const holder = new Mesh(new CylinderGeometry(0.045, 0.055, 0.03, 8), iron);
-    holder.position.set(midX + 0.06, topY + 0.015, -0.95);
-    clutter.add(holder);
-    const topCandle = new Mesh(new CylinderGeometry(0.024, 0.027, 0.16, 8), waxCandle);
-    topCandle.position.set(midX + 0.06, topY + 0.03 + 0.08, -0.95);
-    clutter.add(topCandle);
-    const topFlameGeometry = new PlaneGeometry(0.06, 0.09);
-    topFlameGeometry.translate(0, 0.045, 0);
-    const topFlame = new Mesh(topFlameGeometry, flameMat);
-    topFlame.position.set(midX + 0.065, topY + 0.19, -0.95);
-    topFlame.rotation.y = Math.PI / 2; // faces the room (+x in shelf space)
-    clutter.add(topFlame);
-    candleFlames.push(topFlame);
-    // A warm pool from this candle down the shelf face, so the drafts stay readable now the room fill is low.
-    const shelfCandleLight = new PointLight(0xffb070, SHELF_CANDLE_LIGHT, 3.4, 1.3);
-    shelfCandleLight.position.set(midX + 0.45, topY + 0.05, -0.75);
-    clutter.add(shelfCandleLight);
-    // chest
-    const chestWood = lambert(0x7a5a44, honeyTex);
-    const chest = new Mesh(new BoxGeometry(0.22, 0.15, 0.32), chestWood);
-    chest.position.set(midX, topY + 0.075, 0.05);
-    clutter.add(chest);
-    const lid = new Mesh(new CylinderGeometry(0.11, 0.11, 0.32, 8, 1, false, 0, Math.PI), chestWood);
-    lid.rotation.x = Math.PI / 2;
-    lid.rotation.z = Math.PI / 2;
-    lid.scale.set(1, 1, 0.45);
-    lid.position.set(midX, topY + 0.15, 0.05);
-    clutter.add(lid);
-    for (const dz of [-0.1, 0.1]) {
-      const band = new Mesh(new BoxGeometry(0.228, 0.158, 0.02), iron);
-      band.position.set(midX, topY + 0.075, 0.05 + dz);
-      clutter.add(band);
-    }
-    const hasp = new Mesh(new BoxGeometry(0.01, 0.05, 0.035), iron);
-    hasp.position.set(midX + 0.115, topY + 0.12, 0.05);
-    clutter.add(hasp);
-    // drinking horn: three tapering, bending segments with an iron rim, on a small wooden rest
-    const hornMat = lambert(0xd8c6a0, undefined, 0x140e08);
-    const hornTip = lambert(0x3a2a20);
-    const rest = new Mesh(new BoxGeometry(0.08, 0.04, 0.2), lambert(0x5a4030, honeyTex));
-    rest.position.set(midX + 0.02, topY + 0.02, 0.55);
-    clutter.add(rest);
-    let joint = new Object3D();
-    joint.position.set(midX + 0.02, topY + 0.085, 0.4);
-    joint.rotation.x = Math.PI / 2 + 0.15; // lying along +z, mouth slightly raised
-    clutter.add(joint);
-    const radii = [0.045, 0.034, 0.022, 0.01];
-    for (let i = 0; i < 3; i += 1) {
-      const seg = new Mesh(new CylinderGeometry(radii[i] ?? 0.04, radii[i + 1] ?? 0.01, 0.1, 8), i === 2 ? hornTip : hornMat);
-      seg.position.y = -0.05;
-      joint.add(seg);
-      const next = new Object3D();
-      next.position.y = -0.1;
-      next.rotation.x = -0.3; // curl upwards towards the tip
-      joint.add(next);
-      joint = next;
-    }
-    const rim = new Mesh(new TorusGeometry(0.045, 0.006, 4, 12), iron);
-    rim.rotation.x = Math.PI / 2;
-    rim.position.set(midX + 0.02, topY + 0.085, 0.4);
-    rim.rotation.set(0.15, 0, 0);
-    clutter.add(rim);
-    // two leather books, one lying flat, one leaning
-    const leather = [lambert(0x5a2a1e), lambert(0x2e3a2a)];
-    const bookA = new Mesh(new BoxGeometry(0.2, 0.04, 0.15), leather[0] ?? iron);
-    bookA.position.set(midX, topY + 0.02, 1.05);
-    bookA.rotation.y = 0.2;
-    clutter.add(bookA);
-    const bookB = new Mesh(new BoxGeometry(0.18, 0.04, 0.13), leather[1] ?? iron);
-    bookB.position.set(midX + 0.01, topY + 0.06, 1.06);
-    bookB.rotation.y = -0.15;
-    clutter.add(bookB);
-  }
-
-  // Iron straps with rivets across the front of each side (Viking chest style).
-  for (const zc of [-1.205, 1.305]) {
-    for (const y of [0.42, 1.38, 2.34]) {
-      shelfBox(SHELF_FRONT + SHELF_POST_OUT - 0.005, SHELF_FRONT + SHELF_POST_OUT + 0.012, y - 0.03, y + 0.03, zc - 0.07, zc + 0.07, iron); // Iron strap on the side posts.
-      const rivet = new Mesh(new SphereGeometry(0.012, 5, 3), iron);
-      rivet.position.set(SHELF_FRONT + SHELF_POST_OUT + 0.014, y, zc);
-      shelf.add(rivet);
-    }
-  }
-
+  scene.add(shelf);
+  candleFlames.push(...shelfCase.flames);
 
   // Handmade desk. A placed table moves this group. With none, it stays at the origin.
   const writingDesk = new Group();
@@ -2648,7 +2086,11 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   const CHAIR_RAIL_TINT = 0x8c6e56;
   const chairRailMat = lambert(CHAIR_RAIL_TINT, honeyTex);
   /**
-   * A chair box. Tall parts get grain along their length.
+   * A chair box.
+   *
+   * `w`, `h`, and `d` are the size. `x`, `y`, and `z` are the local centre.
+   * `material` defaults to the chair wood. Returns nothing. Tall parts get
+   * grain along their length. Adds the mesh to the chair group.
    */
   function chairPart(w: number, h: number, d: number, x: number, y: number, z: number, material = chairMat): void {
     const geometry = new BoxGeometry(w, h, d);
@@ -2750,6 +2192,10 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   contactGeometry.rotateX(-Math.PI / 2);
   /**
    * A soft dark blob on the floor under a piece of furniture.
+   *
+   * `w` and `d` are the blob size. `x` and `z` are the floor point.
+   * `strength` scales the opacity. `parent` defaults to the scene. Returns
+   * nothing. Adds the blob to `parent`.
    */
   const contactShadow = (w: number, d: number, x: number, z: number, strength: number, parent: Object3D = scene): void => {
     const blob = new Mesh(
@@ -2924,7 +2370,11 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   liquid.add(beer, beerGlow, foam);
   mug.add(liquid);
   /**
-   * Rebuilds the beer and its glow to the current fill, and rests the foam on top.
+   * Rebuilds the beer and its glow to the current fill, and rests the foam on
+   * top.
+   *
+   * Takes no parameters. Returns nothing. Disposes the old beer geometries,
+   * builds new ones from `beerLevel`, and moves the foam to the new surface.
    */
   function fitBeer(): void {
     const usable = MUG_H - 0.04;
@@ -3011,7 +2461,11 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   const RAVEN_TILT = 0.5;
   const RAVEN_SPREAD = 1.35;
   /**
-   * The perched raven: body, head, folded wings, and the joints the flap opens.
+   * The perched raven: body, head, folded wings, and the joints the flap
+   * opens.
+   *
+   * Takes no parameters. Returns the root and the head, wing, and fold groups.
+   * Builds those meshes. Does not add the raven to the scene.
    */
   function buildRaven(): { root: Group; head: Group; wingL: Group; wingR: Group; foldL: Group; foldR: Group } {
     const root = new Group();
@@ -3033,7 +2487,10 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
     tail.position.set(0, -0.012, 0.2);
     torso.add(tail);
     /**
-     * One wing. side is -1 or +1. The fold joint swings the feathers out from the body.
+     * One wing.
+     *
+     * `side` is -1 or +1. Returns the wing group and its fold joint. The fold
+     * swings the feathers out from the body. Adds the wing to the torso.
      */
     const makeWing = (side: number): { wing: Group; fold: Group } => {
       const wing = new Group();
@@ -3102,13 +2559,15 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   blank.position.set(SCROLL_AT.x, SCROLL_AT.y, SCROLL_AT.z);
   writingDesk.add(blank);
   blank.visible = false;
-  void yardReady.then((pieces) => {
-    const placed = findPlacedTable(pieces);
-    writing = writingFrame(placed);
+  const sceneReady = yardReady.then((pieces) => {
+    writing = deskFrame(pieces);
     writingDesk.position.set(writing.x, writing.y, writing.z);
     writingDesk.rotation.y = writing.yaw;
     syncShellTable();
   });
+  // The first frames paint before the yard import finishes. Keep the cover up
+  // until the pieces and the desk are in, then fade it off.
+  holdArrivalCover(entryLight(), sceneReady, fadeEntryLight);
 
   const parcel = new Mesh(new CylinderGeometry(0.04, 0.04, 0.22, 6), lambert(0xd8c7a2, pageTex));
   parcel.rotation.z = Math.PI / 2;
@@ -3119,8 +2578,10 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   const stance = new Object3D();
   stance.name = "visitor";
   document.body.dataset.arrival = "scene";
-  stance.position.set(frontStand.x, 0, frontStand.z);
-  stance.rotation.y = yawToFace(frontStand, frontLook);
+  // Already the pulled-back arrival. Starting on the step and jumping back reads as a cut.
+  const opening = doorView(fallbackFrontDoor.position, fallbackFrontDoor.yaw);
+  stance.position.set(opening.stand.x, 0, opening.stand.z);
+  stance.rotation.y = yawToFace(opening.stand, opening.look);
   scene.add(stance);
   const neck = new Object3D();
   neck.position.y = STAND_EYE;
@@ -3140,7 +2601,11 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   const FLOOR_EDGE_H = 0.3;
   const FLOOR_HAZE = 0.16;
   /**
-   * A radial canvas gradient. Stops are offset and CSS colour.
+   * A radial canvas gradient.
+   *
+   * `stops` are offset and CSS colour pairs. Returns the canvas texture in
+   * sRGB. Creates a canvas and paints the gradient. A missing 2d context
+   * still returns a texture, with an unpainted canvas.
    */
   function radialTexture(stops: Array<[number, string]>): CanvasTexture {
     const canvas = document.createElement("canvas");
@@ -3210,6 +2675,11 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   camera.add(floorEdge);
   /**
    * Sizes the vignette and the floor-edge darkening to the current camera.
+   *
+   * Takes no parameters. Returns nothing. Scales both quads from the current
+   * field of view and aspect, and parks the floor-edge quad on the bottom of
+   * the view. The vignette is stretched so its rim reaches past the screen
+   * corners.
    */
   function fitVignette(): void {
     const h = 2 * 0.1 * Math.tan(((camera.fov / 2) * Math.PI) / 180);
@@ -3256,9 +2726,16 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   scene.add(hoverGlow);
   const hoverBox = new Box3();
   const hoverAt = new Vector3();
+  const hoverSpot = new Vector3();
   const hoverEye = new Vector3();
   /**
-   * Remembers the pickable under the pointer and the point the hover light should sit on.
+   * Remembers the pickable under the pointer and the point the hover light
+   * should sit on.
+   *
+   * `object` is the hit mesh, or null when nothing is hovered. Returns
+   * nothing. Walks up to the pickable root. A repeat of the same root is
+   * ignored. Stores the hover target and, when a root is found, the point
+   * just above its centre.
    */
   function setHoverTarget(object: Object3D | null): void {
     let root = object;
@@ -3277,6 +2754,11 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   }
   /**
    * Eases the hover light toward the pickable, or off when nothing is hovered.
+   *
+   * `dt` is the frame time in seconds. Returns nothing. A dark light snaps
+   * into place, because that jump cannot be seen. A lit light eases across,
+   * so it does not jump onto the next roll. Moves the hover light and eases
+   * its intensity. A scripted move turns the light off.
    */
   function updateHoverGlow(dt: number): void {
     const on = hoverTarget !== null && !scripted;
@@ -3284,7 +2766,10 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
       camera.getWorldPosition(hoverEye);
       const toEye = hoverEye.sub(hoverAt);
       const step = Math.min(0.55, toEye.length() * 0.5);
-      hoverGlow.position.copy(hoverAt).addScaledVector(toEye.normalize(), step);
+      hoverSpot.copy(hoverAt).addScaledVector(toEye.normalize(), step);
+      const dark = hoverGlow.intensity < 0.05;
+      const next = hoverLightAt(hoverGlow.position, hoverSpot, dark || reducedMotion() ? 1 : Math.min(1, dt * 10));
+      hoverGlow.position.set(next.x, next.y, next.z);
     }
     const goal = on ? HOVER_GLOW : 0;
     hoverGlow.intensity += (goal - hoverGlow.intensity) * Math.min(1, dt * 10);
@@ -3292,19 +2777,21 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   let job: Job | null = null;
   let scripted = false;
   let moveToken = 0;
+  let guideTicket = 0;
+  let guideMoveId = 0;
   let phase = 0;
-  let gazePitch: number | null = null;
+  let gazePitch: number | null = DOOR_VIEW_PITCH;
   let gazeX = 0;
   let gazeZ = 0;
   let gaze: Gaze = { eye: STAND_EYE, sway: 0, roll: 0, gait: 0, phase: 0 };
   let carrying = false;
   let view: HallView = "gate";
   let shot: Shot = "gate";
-  let pitch = pitchFor("gate");
-  gazePitch = null;
+  let pitch = DOOR_VIEW_PITCH;
   let snap = true;
   let crickets = false;
   let gateOpen = false;
+  let windowRaw = 0;
   let windowOpen = 0;
   let windowGoal = 0;
   let drunkUntil = 0;
@@ -3331,6 +2818,9 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
 
   /**
    * Matches the camera and the drawing buffer to the canvas.
+   *
+   * Takes no parameters. Returns nothing. A canvas smaller than two pixels is
+   * left alone. Otherwise sets the camera aspect and the renderer size.
    */
   function resize(): void {
     const width = canvas.clientWidth;
@@ -3429,7 +2919,13 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   let inkPinCaret = false;
 
   /**
-   * Draws the parchment, the title, the body, and the caret into the page texture.
+   * Draws the parchment, the title, the body, and the caret into the page
+   * texture.
+   *
+   * `blink` is whether the caret is in its visible half. Returns nothing. A
+   * missing drawing context leaves the texture alone. Lays out the ink, keeps
+   * the caret in view when a write asked for that, paints the page, and marks
+   * the texture dirty.
    */
   function paintInk(blink: boolean): void {
     const pen = inkDraw;
@@ -3446,7 +2942,12 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
     pen.fillRect(w - 18, 0, 18, h);
     const showCaret = inkFocused && blink;
     /**
-     * A text-width function for one font size and weight, using the page canvas.
+     * A text-width function for one font size and weight, using the page
+     * canvas.
+     *
+     * `size` is the font size in pixels. `weight` is the CSS weight. Returns a
+     * function that measures a sample string. Sets the canvas font when that
+     * function runs.
      */
     const measureOf = (size: number, weight: string) => {
       pen.font = weight + " " + size + "px " + inkFont;
@@ -3460,6 +2961,8 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
     const bodyEnd = afterTitle + INK_BLOCK_GAP + bodyLines.length * (INK_BODY_SIZE + INK_LINE_GAP);
     inkExtent = bodyEnd + INK_TITLE_Y;
     if (inkPinCaret) {
+      // A write asked to keep the caret in view. Scroll only then, so a blink
+      // does not jump the page.
       const lines = inkField === "title" ? titleLines : bodyLines;
       const size = inkField === "title" ? INK_TITLE_SIZE : INK_BODY_SIZE;
       const y0 = inkField === "title" ? INK_TITLE_Y : afterTitle + INK_BLOCK_GAP;
@@ -3476,7 +2979,12 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
     pen.save();
     pen.translate(0, -inkOffset);
     /**
-     * Paints one block of laid-out lines, and the caret when this field owns it.
+     * Paints one block of laid-out lines, and the caret when this field owns
+     * it.
+     *
+     * `lines` are the laid-out rows. `y0` is the first baseline. `size` is the
+     * font size. `weight` is the CSS weight. Returns nothing. Draws each line
+     * and, when the caret is showing on that line, a short bar at the caret.
      */
     const drawLines = (lines: typeof titleLines, y0: number, size: number, weight: string): void => {
       pen.font = weight + " " + size + "px " + inkFont;
@@ -3503,8 +3011,12 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   paintInk(true);
 
   /**
-   * A roll and its open sheet, with ribbon, wax, and a hover rim. It starts off the shelf
-   * until layoutShelf places it.
+   * A roll and its open sheet, with ribbon, wax, and a hover rim.
+   *
+   * `id` is the draft id. `title` is the painted title. `index` picks the
+   * ribbon colour. `note` defaults to empty and, when present, adds a second
+   * seal. Returns the scroll record. Builds the meshes. The roll starts off
+   * the shelf until layoutShelf places it.
    */
   function makeScroll(id: string, title: string, index: number, note = ""): ScrollMesh {
     const root = new Group();
@@ -3591,7 +3103,12 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   }
 
   /**
-   * Shows the open sheet and hides the roll and the wax. Clears the sealed flag.
+   * Shows the open sheet and hides the roll and the wax.
+   *
+   * `scroll` is the roll to open. Returns nothing. Clears the sealed flag.
+   * When this is the open scroll, also clears the sealed-rest flag. Resets
+   * the sheet pose, hides the shelf shadow and hover rim, and yaws the root
+   * to the writing desk.
    */
   function showFlat(scroll: ScrollMesh): void {
     scroll.sealed = false;
@@ -3622,8 +3139,12 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   }
 
   /**
-   * Shows the flat sheet when writing turns on for an open, unsealed scroll that is not
-   * waiting on delivery.
+   * Shows the flat sheet when writing turns on.
+   *
+   * `on` is whether writing is active. Returns nothing. Shows the open
+   * sheet only when writing is on, the open scroll is on the table, it is
+   * not sealed, and no delivery is waiting. Does not hide the sheet when
+   * writing turns off.
    */
   function setWriting(on: boolean): void {
     if (on && openScroll && openScroll.place === "table" && !openScroll.sealed && !deliveryWaiting) {
@@ -3633,6 +3154,12 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
 
   /**
    * Stores the page text and repaints, keeping the caret in view.
+   *
+   * `title` and `body` are the page text. `caret` is the caret index.
+   * `field` is title or body. `focused` is whether the page has focus.
+   * `font` is an optional face and is ignored when empty. Returns nothing.
+   * Stores those values, asks the next paint to keep the caret in view, and
+   * repaints.
    */
   function setInk(title: string, body: string, caret: number, field: "title" | "body", focused: boolean, font?: string): void {
     inkTitle = title;
@@ -3649,6 +3176,9 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
 
   /**
    * Moves the page vertically when the text is taller than the sheet.
+   *
+   * `delta` is the wheel amount. Returns nothing. Does nothing when the text
+   * fits. Otherwise updates the ink offset and repaints.
    */
   function scrollInk(delta: number): void {
     if (inkExtent <= inkCanvas.height) {
@@ -3660,8 +3190,11 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   }
 
   /**
-   * Maps a hit on the page mesh to a title or body caret, or null when the hit is not the
-   * page.
+   * Maps a hit on the page mesh to a title or body caret.
+   *
+   * `hit` is the ray hit. Returns the field and caret index, or null when the
+   * hit is not the page, has no UV, or the page canvas has no drawing
+   * context. Does not move the caret.
    */
   function caretOnPage(hit: Intersection): { field: "title" | "body"; index: number } | null {
     const page = hit.object.name === "page" ? hit.object : null;
@@ -3673,6 +3206,10 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
 
     /**
      * A text-width function for the caret hit test.
+     *
+     * `size` is the font size in pixels. `weight` is the CSS weight. Returns a
+     * function that measures a sample string. Sets the page canvas font when
+     * that function runs.
      */
     const measure = (size: number, weight: string) => (sample: string): number => {
       pen.font = weight + " " + size + "px " + inkFont;
@@ -3691,6 +3228,11 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
 
   /**
    * Lays that scroll on the table as a sealed roll, waiting to be opened.
+   *
+   * `id` is the draft id. Returns nothing. Makes the scroll when it is not
+   * already in the list. Lays it sealed, marks the delivery waiting, hides
+   * the parcel, shows a catcher on the roll, snaps the visitor to the table,
+   * and switches to the table view.
    */
   function placeSealed(id: string): void {
     let scroll = scrolls.find((item) => item.id === id);
@@ -3716,6 +3258,7 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
     }
     catcher.visible = true;
     standAtTable();
+    // The delivery lands already at the table, so the table lens snaps.
     pitch = pitchFor("table");
     camera.fov = fovFor("table");
     camera.updateProjectionMatrix();
@@ -3724,7 +3267,56 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   }
 
   /**
+   * Lowers the seal knife from above the scroll onto the wax.
+   *
+   * `high` is the start point above the roll. `low` is the point on the wax.
+   * Returns a promise that settles when the blade has reached the wax. Reduced
+   * motion jumps the knife to `low`. Moves the seal-knife mesh.
+   */
+  function lowerKnife(
+    high: { x: number; y: number; z: number },
+    low: { x: number; y: number; z: number },
+  ): Promise<void> {
+    if (reducedMotion()) {
+      sealKnife.position.set(low.x, low.y, low.z);
+      return Promise.resolve();
+    }
+
+    const ms = 320;
+    const started = performance.now();
+    return new Promise((resolve) => {
+      /**
+       * One frame of the drop.
+       *
+       * Takes no parameters. Returns nothing. Moves the knife along the drop
+       * curve. Stops and resolves when the blade has reached the wax.
+       * Otherwise asks for another frame.
+       */
+      const step = (): void => {
+        const k = Math.min(1, (performance.now() - started) / ms);
+        const drop = knifeDrop(k);
+        sealKnife.position.set(
+          high.x + (low.x - high.x) * drop,
+          high.y + (low.y - high.y) * drop,
+          high.z + (low.z - high.z) * drop,
+        );
+        if (k < 1) {
+          requestAnimationFrame(step);
+          return;
+        }
+        resolve();
+      };
+      step();
+    });
+  }
+
+  /**
    * Cuts the wax on the waiting roll and unrolls it into the open sheet.
+   *
+   * Takes no parameters. Returns a promise that settles when the sheet is
+   * open. Does nothing when no delivery is waiting. Marks the hall scripted,
+   * shows the knife, hides the wax, unrolls the sheet, and clears the waiting
+   * flag.
    */
   async function breakSeal(): Promise<void> {
     if (!deliveryWaiting || !openScroll) {
@@ -3736,10 +3328,9 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
     try {
       sealKnife.visible = true;
       const high = deskPoint(SCROLL_AT.x, TABLE_TOP + 0.62, SCROLL_AT.z);
-      sealKnife.position.set(high.x, high.y, high.z);
-      await wait(reducedMotion() ? 0 : 320);
       const low = deskPoint(SCROLL_AT.x, TABLE_TOP + 0.2, SCROLL_AT.z);
-      sealKnife.position.set(low.x, low.y, low.z);
+      sealKnife.position.set(high.x, high.y, high.z);
+      await lowerKnife(high, low);
       scroll.wax.visible = false;
       await wait(reducedMotion() ? 0 : 180);
       if (reducedMotion()) {
@@ -3757,7 +3348,13 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   }
 
   /**
-   * Walks the eye onto the open sheet and switches to the page view.
+   * Walks onto the open sheet, then switches to the page view.
+   *
+   * Takes no parameters. Returns a promise that settles when the walk ends or
+   * a newer move cancels it. Does nothing while a scripted move is running,
+   * when the page is already open, or when a sealed roll is resting. The page
+   * lens looks almost straight down, so switching early shows the floor.
+   * Marks the hall scripted for the walk.
    */
   async function readPage(): Promise<void> {
     if (scripted || view === "page" || sealedRest) {
@@ -3767,10 +3364,16 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
     scripted = true;
     const token = ++moveToken;
     try {
-      setView("page");
       const feet = deskPoint(SCROLL_AT.x, 0, SCROLL_AT.z);
       const pageLook = deskPoint(SCROLL_AT.x, 0, SCROLL_AT.z - 0.2);
+      // The page lens looks almost straight down. Switching before the feet
+      // arrive would show the floor.
       await beginWalk(feet.x, feet.z, pageLook.x, pageLook.z);
+      if (token !== moveToken) {
+        return;
+      }
+
+      setView("page");
     } finally {
       if (token === moveToken) {
         scripted = false;
@@ -3780,6 +3383,12 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
 
   /**
    * Leaves the page view and walks back to the table stand.
+   *
+   * Takes no parameters. Returns a promise that settles when the walk ends or
+   * a newer move cancels it. Does nothing while a scripted move is running or
+   * when the page is not open. The table lens looks down, so the walk uses
+   * the standing lens and that framing waits until the feet arrive. Marks the
+   * hall scripted for the walk.
    */
   async function leavePage(): Promise<void> {
     if (scripted || view !== "page") {
@@ -3789,9 +3398,16 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
     scripted = true;
     const token = ++moveToken;
     try {
-      shot = "table";
       setView("table");
+      // The table lens looks down. The walk back uses the standing lens, and
+      // the table framing waits until the feet arrive.
+      shot = "stand";
       await walkToTable();
+      if (token !== moveToken) {
+        return;
+      }
+
+      shot = "table";
     } finally {
       if (token === moveToken) {
         scripted = false;
@@ -3801,6 +3417,13 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
 
   /**
    * Rebuilds what the pointer can hit for the current view.
+   *
+   * Takes no parameters. Returns nothing. Clears the pickable list and fills
+   * it for the current view. While a cubby is being chosen, only the cubby
+   * pads are pickable. At the gate, only an open door is pickable. On the
+   * page, only the open sheet is pickable. From the interior stand the shelf,
+   * the table, and the patio can be clicked. The front door is not a target
+   * from inside.
    */
   function refreshPickables(): void {
     pickables.length = 0;
@@ -3831,9 +3454,20 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
       return;
     }
 
-    // Stance walks: door / table / porch / shelf. The table view only picks what is on the table.
-    if (view === "start" || view === "shelf" || view === "window") {
-      pickables.push(shelf, table, windowRoot, frontDoor);
+    // From the interior stand the shelf, the table, and the patio can be clicked.
+    // The front door is not a target from inside. The shelf, the table, and the
+    // patio do not offer those walks. Back is the way to the stand.
+    const walks = insideWalks(view);
+    if (walks.shelf) {
+      pickables.push(shelf);
+    }
+
+    if (walks.table) {
+      pickables.push(table);
+    }
+
+    if (walks.patio) {
+      pickables.push(windowRoot);
     }
 
     if (view === "shelf") {
@@ -3887,7 +3521,12 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   }
 
   /**
-   * Brightens the cubby pad under the pointer while a shelf slot is being chosen.
+   * Brightens the cubby pad under the pointer while a shelf slot is being
+   * chosen.
+   *
+   * `index` is the cubby under the pointer, or -1 when none is. Returns
+   * nothing. Sets each pad's opacity. Pads that are not basic materials are
+   * skipped.
    */
   function paintCubbyHover(index: number): void {
     for (const pad of cubbyPads) {
@@ -3902,6 +3541,11 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
 
   /**
    * Shows or hides the cubby pads used to pick a shelf slot.
+   *
+   * `on` is whether a cubby is being chosen. Returns nothing. Sets the
+   * picking flag, shows or hides the pads, refreshes what the pointer can
+   * hit, and tells the desk the view is unchanged so the choice panel can
+   * update.
    */
   function showCubbyChoice(on: boolean): void {
     pickingCubby = on;
@@ -3919,6 +3563,9 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
 
   /**
    * Cubby and seat of every roll that is already on the shelf.
+   *
+   * Takes no parameters. Returns those seats. Rolls with no cubby or seat are
+   * left out. Does not move any roll.
    */
   function takenSeats(): { cubby: number; seat: number }[] {
     return scrolls
@@ -3928,11 +3575,17 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
 
   /**
    * Gives each shelved roll a free cubby and seat, then poses it in that slot.
+   *
+   * Takes no parameters. Returns nothing. Keeps a chosen cubby when its seat
+   * is still free. Fills remaining rolls from the next open seat. A roll with
+   * no seat is hidden. Poses each placed roll, yaws it a little from its id,
+   * and parents it to the shelf.
    */
   function layoutShelf(): void {
     const shelved = scrolls.filter((scroll) => scroll.place === "shelf");
     const taken: { cubby: number; seat: number }[] = [];
     for (const scroll of shelved) {
+      // A chosen cubby keeps its roll when that seat is still free.
       if (scroll.cubby < 0) {
         continue;
       }
@@ -4005,8 +3658,11 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   }
 
   /**
-   * Parents the scroll to the scene, opens it flat at the table spot, and hides the blank
-   * page.
+   * Parents the scroll to the scene, opens it flat at the table spot, and
+   * hides the blank page.
+   *
+   * `scroll` is the roll to open. Returns nothing. Moves it to the writing
+   * desk, marks it as the open scroll, and hides the blank.
    */
   function putOnTable(scroll: ScrollMesh): void {
     scene.attach(scroll.root);
@@ -4019,7 +3675,11 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   }
 
   /**
-   * Shows the blank page only at the table, and only when no scroll is sitting there.
+   * Shows the blank page only at the table, and only when no scroll is sitting
+   * there.
+   *
+   * Takes no parameters. Returns nothing. The blank is visible at the table
+   * or the page when no scroll is on the table. Otherwise it is hidden.
    */
   function syncBlank(): void {
     const atTable = view === "table" || view === "page";
@@ -4027,7 +3687,11 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   }
 
   /**
-   * Walks up from a hit to the first object that carries a kind, plus its id and index.
+   * Walks up from a hit to the first object that carries a kind.
+   *
+   * `object` is the hit mesh, or null. Returns the kind, id, and index. A
+   * missing kind yields an empty kind, an empty id, and index -1. Does not
+   * change the scene.
    */
   function findKind(object: Object3D | null): { kind: string; id: string; index: number } {
     let current = object;
@@ -4047,6 +3711,9 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
 
   /**
    * Casts a ray from the pointer through the current pickables.
+   *
+   * `event` is the pointer event. Returns the nearest hit, or null when the
+   * canvas is too small or the ray hits nothing. Does not handle the click.
    */
   function pick(event: MouseEvent): Intersection | null {
     const rect = canvas.getBoundingClientRect();
@@ -4063,6 +3730,10 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
 
   /**
    * Clears the job if it is still current, and resolves its promise.
+   *
+   * `current` is the job that just ended. Returns nothing. A job that is no
+   * longer current is left alone, so a replaced walk does not clear the new
+   * one. Otherwise clears the job and resolves its waiter.
    */
   function finish(current: Job): void {
     if (job !== current) {
@@ -4075,6 +3746,9 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
 
   /**
    * Tells the desk to stop the cricket bed, once.
+   *
+   * Takes no parameters. Returns nothing. Does nothing when the bed is
+   * already off. Otherwise clears the cricket flag and calls the desk hook.
    */
   function stopCrickets(): void {
     if (!crickets) {
@@ -4087,6 +3761,9 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
 
   /**
    * Tells the desk to start the cricket bed, once.
+   *
+   * Takes no parameters. Returns nothing. Does nothing when the bed is
+   * already on. Otherwise sets the cricket flag and calls the desk hook.
    */
   function startCrickets(): void {
     if (crickets) {
@@ -4098,12 +3775,20 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   }
 
   /**
-   * Walks the stance to a floor point along a path that bows around the chair, then turns to
-   * look at the target.
+   * Walks the stance to a floor point along a path that bows around the chair,
+   * then turns to look at the target.
+   *
+   * `toX` and `toZ` are the destination. `lookX` and `lookZ` are the look
+   * point. `pace` is milliseconds per metre and defaults to 520. Returns a
+   * promise that settles when the walk ends or a newer walk replaces it. A
+   * walk already running is resolved so its waiter does not hang. Reduced
+   * motion, or a path shorter than 8 cm, snaps to the destination.
    */
   function beginWalk(toX: number, toZ: number, lookX: number, lookZ: number, pace = 520): Promise<void> {
     return new Promise((resolve) => {
       if (job?.kind === "walk") {
+        // A newer walk replaces this one. Resolve the old waiter so it does
+        // not hang.
         const previous = job;
         job = null;
         previous.resolve();
@@ -4122,6 +3807,8 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
         pz = z;
       }
       const cap = pace < 400 ? 4600 : 1800;
+      // A short hop, or reduced motion, snaps. Otherwise the duration follows
+      // the path length, with a floor so a tiny step still reads as a walk.
       const ms = reducedMotion() || dist < 0.08 ? 0 : Math.min(cap, Math.max(480, dist * pace));
       if (ms === 0) {
         stance.position.set(toX, 0, toZ);
@@ -4148,15 +3835,20 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   }
 
   /**
-   * Runs a timed pose and resolves when it finishes. A zero duration applies the end state
-   * immediately.
+   * Runs a timed pose and resolves when it finishes.
+   *
+   * `kind` is seal, unroll, drink, arrive, or send. `ms` is the duration.
+   * Returns a promise that settles when the pose ends. Reduced motion uses a
+   * zero duration. A zero duration applies the end state immediately. Waiting
+   * on a frame for a zero-length move stuck the porch button when the page
+   * was not painting.
    */
   function beginTimed(kind: TimedJob["kind"], ms: number): Promise<void> {
     const duration = reducedMotion() ? 0 : ms;
     // A zero-length move snaps to the end. Waiting on a frame here stuck the porch button when the
     // page was not painting (a second library sitting behind the one you are using).
     if (duration <= 0) {
-      applyTimed({ kind, start: performance.now(), ms: 0, resolve() {} }, 1);
+      applyTimed({ kind, start: performance.now(), ms: 0, /** Completes at once. The zero-length pose has no waiter. */ resolve() {} }, 1);
       return Promise.resolve();
     }
 
@@ -4170,8 +3862,13 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   // Tuning: WALK_CLEAR = metres kept between the walker and the chair's centre.
   const WALK_CLEAR = 0.75;
   /**
-   * The Bezier control point for a walk. Straight unless the line would pass through the
-   * chair.
+   * The Bezier control point for a walk.
+   *
+   * `fromX`, `fromZ`, `toX`, and `toZ` are the walk ends. Returns the control
+   * point. A short walk, or a line that already clears the chair, uses the
+   * midpoint. Otherwise the point bows away from the table until the path
+   * clears the chair, or falls back to the midpoint. Does not move the
+   * stance.
    */
   function walkVia(fromX: number, fromZ: number, toX: number, toZ: number): XZ {
     const mid = { x: (fromX + toX) / 2, z: (fromZ + toZ) / 2 };
@@ -4184,6 +3881,9 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
 
     /**
      * The closest the bowed path comes to the chair.
+     *
+     * `via` is the Bezier control point. Returns the smallest distance from
+     * the sampled path to the chair centre. Does not move the stance.
      */
     const clearance = (via: XZ): number => {
       let least = Infinity;
@@ -4221,8 +3921,13 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   }
 
   /**
-   * Places the stance along the walk curve and turns from the travel heading toward the look
-   * point.
+   * Places the stance along the walk curve and turns from the travel heading
+   * toward the look point.
+   *
+   * `current` is the walk job. `k` runs from 0 to 1. Returns nothing. Moves
+   * the stance on the curve. Faces along the curve, then turns to the look
+   * point over the last third of the walk. A walk that does not move faces
+   * the look point at once.
    */
   function stepWalk(current: WalkJob, k: number): void {
     const a = (1 - k) * (1 - k);
@@ -4242,7 +3947,22 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   }
 
   /**
-   * Poses the open scroll as it unrolls. k runs from 0 to 1.
+   * Turns the head from one yaw to another.
+   *
+   * `current` is the turn job. `k` runs from 0 to 1 and eases in and out,
+   * taking the short way around. Returns nothing. Sets the stance yaw. Does
+   * not move the feet.
+   */
+  function stepTurn(current: TurnJob, k: number): void {
+    stance.rotation.y = blendAngle(current.fromYaw, current.toYaw, smoothstep(k));
+  }
+
+  /**
+   * Poses the open scroll as it unrolls.
+   *
+   * `k` runs from 0 to 1. Returns nothing. Does nothing when no scroll is
+   * open. Shows and scales the sheet, and slides the remaining tube, from the
+   * unroll pose.
    */
   function applyUnroll(k: number): void {
     if (!openScroll) {
@@ -4261,11 +3981,15 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   }
 
   /**
-   * Presses the stamp and rolls the sheet up. k runs from 0 to 1.
+   * Presses the stamp and rolls the sheet up.
+   *
+   * `k` runs from 0 to 1. Returns nothing. Shows the stamp and lowers it onto
+   * the page. Rolls the open scroll when one is open, and grows the wax after
+   * the press is past halfway.
    */
   function applySeal(k: number): void {
     pressStamp.visible = true;
-    const press = k < 0.35 ? k / 0.35 : k < 0.62 ? 1 : Math.max(0, 1 - (k - 0.62) / 0.38);
+    const press = sealPress(k);
     const spot = deskPoint(SCROLL_AT.x, TABLE_TOP, SCROLL_AT.z);
     const atX = openScroll ? openScroll.root.position.x : spot.x;
     const atZ = openScroll ? openScroll.root.position.z : spot.z;
@@ -4290,6 +4014,10 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
 
   /**
    * Slides the raven from one point to another and yaws it along that line.
+   *
+   * `from` and `to` are the flight ends, including height. `k` runs from 0 to
+   * 1. Returns nothing. Sets the raven position and yaw. Does not flap the
+   * wings.
    */
   function moveBird(from: XZ & { y: number }, to: XZ & { y: number }, k: number): void {
     raven.position.set(
@@ -4302,6 +4030,9 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
 
   /**
    * Puts the raven back on its perch, facing into the room.
+   *
+   * Takes no parameters. Returns nothing. Places the raven on the perch at
+   * the writing desk and yaws it toward the room.
    */
   function perchRaven(): void {
     const home = deskPoint(RAVEN_HOME.x, RAVEN_HOME.y, RAVEN_HOME.z);
@@ -4311,7 +4042,11 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   }
 
   /**
-   * Starts a short flap and the pet lean, and tells the desk the wing was clicked.
+   * Starts a short flap and the pet lean, and tells the desk the wing was
+   * clicked.
+   *
+   * Takes no parameters. Returns nothing. Sets the flap and pet end times.
+   * Reduced motion uses a shorter beat. Calls the wing hook.
    */
   function flapWings(): void {
     const now = performance.now();
@@ -4321,8 +4056,10 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   }
 
   /**
-   * Hides the parcel the raven carries in, and parents it back to the scene if a flight took
-   * it.
+   * Hides the parcel the raven carries in.
+   *
+   * Takes no parameters. Returns nothing. Hides the parcel mesh. If a flight
+   * parented it elsewhere, puts it back on the scene.
    */
   function hideParcel(): void {
     parcel.visible = false;
@@ -4332,8 +4069,13 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   }
 
   /**
-   * Holds the raven outside while the doors open, then flies it to the table and on to the
-   * perch.
+   * Holds the raven outside while the doors open, then flies it to the table
+   * and on to the perch.
+   *
+   * `k` runs from 0 to 1. Returns nothing. Hides the parcel, moves the raven
+   * along the arrival path, and turns the visitor to follow it. Pitches the
+   * gaze toward the raven so the flight stays in frame. The visitor does not
+   * walk.
    */
   function applyArrive(k: number): void {
     const drop = deskPoint(0.05, TABLE_TOP + 0.2, 0.02);
@@ -4355,10 +4097,19 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
         { x: raven.position.x, z: raven.position.z },
       );
     }
+
+    // Pitch toward the raven so the flight stays in frame. The visitor does not walk.
+    const flat = Math.hypot(dx, dz);
+    const rise = raven.position.y - 1.55;
+    gazePitch = flat < 0.35 ? 0.85 : Math.max(-0.55, Math.min(0.9, -Math.atan2(rise, flat)));
   }
 
   /**
    * Parents the open scroll to the raven as a sealed roll in its feet.
+   *
+   * Takes no parameters. Returns nothing. Does nothing when no scroll is open
+   * or the raven already holds it. Hides the sheet, shows the roll and wax,
+   * and attaches the root to the raven.
    */
   function takeScroll(): void {
     if (!openScroll || openScroll.root.parent === raven) {
@@ -4376,6 +4127,10 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
 
   /**
    * Sets the scroll on the table as a sealed roll and marks it sealed.
+   *
+   * `scroll` is the roll to lay down. Returns nothing. Parents it to the
+   * scene, places it on the writing desk, hides the sheet, shows the roll and
+   * wax, marks it as the open scroll, and hides the blank.
    */
   function laySealed(scroll: ScrollMesh): void {
     scene.attach(scroll.root);
@@ -4400,6 +4155,11 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
 
   /**
    * Flies the raven in, takes the sealed scroll, and carries it out the doors.
+   *
+   * `k` runs from 0 to 1. Returns nothing. Moves the raven along the send
+   * path, takes the scroll at the table, and opens the glass when the raven
+   * looks up. Keeps the visitor at the table looking at the raven, and
+   * pitches the gaze so the flight stays in frame.
    */
   function applySend(k: number): void {
     const pose = sendPose(k);
@@ -4432,6 +4192,10 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
 
   /**
    * Steps a seal, unroll, send, or arrival pose.
+   *
+   * `current` is the timed job. `k` runs from 0 to 1. Returns nothing. Calls
+   * the pose for that kind. A drink job has no pose here; the mug is stepped
+   * in the render loop.
    */
   function applyTimed(current: TimedJob, k: number): void {
     if (current.kind === "seal") {
@@ -4456,6 +4220,10 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
 
   /**
    * Advances the current walk or timed pose and finishes it at the end.
+   *
+   * `now` is the frame time. Returns nothing. Does nothing when no job is
+   * running. Walks, seals, and unrolls ease with a smoothstep. Turns use the
+   * raw clock. At the end, finishes the job and resolves its waiter.
    */
   function updateJob(now: number): void {
     const current = job;
@@ -4464,9 +4232,13 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
     }
 
     const raw = current.ms <= 0 ? 1 : Math.min(1, (now - current.start) / current.ms);
+    // Walks, seals, and unrolls ease in and out. Turns and the other poses
+    // already ease inside their own step.
     const k = current.kind === "walk" || current.kind === "seal" || current.kind === "unroll" ? smoothstep(raw) : raw;
     if (current.kind === "walk") {
       stepWalk(current, k);
+    } else if (current.kind === "turn") {
+      stepTurn(current, raw);
     } else {
       applyTimed(current, k);
     }
@@ -4478,6 +4250,10 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
 
   /**
    * Tumbles any coin that is mid-flip, then settles it and tells the desk.
+   *
+   * `now` is the frame time. Returns nothing. Coins that are not flipping are
+   * left alone. A finished flip returns the coin to its home pose and calls
+   * the coin hook.
    */
   function updateCoins(now: number): void {
     for (const coin of coins) {
@@ -4486,10 +4262,9 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
       }
 
       const k = Math.min(1, (now - coin.flipStart) / coin.flipMs);
-      // Arc + tumble: flips end over end and spins a little in yaw so the face catches firelight.
-      const height = Math.sin(k * Math.PI) * 0.62;
-      coin.mesh.position.set(coin.home.x, coin.home.y + height, coin.home.z);
-      coin.mesh.rotation.set(k * Math.PI * 5, k * Math.PI * 1.6, k * 0.35);
+      const pose = coinFlip(k, (coin.index % 2) * 0.4);
+      coin.mesh.position.set(coin.home.x, coin.home.y + pose.height, coin.home.z);
+      coin.mesh.rotation.set(pose.x, pose.y, pose.z);
       if (k < 1) {
         continue;
       }
@@ -4503,6 +4278,11 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
 
   /**
    * Eases the hovered shelf roll out of its cubby and back.
+   *
+   * `dt` is the frame time in seconds. Returns nothing. The clock runs
+   * straight, and the roll eases so it does not pop or drop with a jerk.
+   * Moves each shelf roll, hides its shadow while it is out, and shows the
+   * hover rim once it has lifted.
    */
   function updateScrollPop(dt: number): void {
     const step = dt / HOVER_POP_S;
@@ -4513,9 +4293,10 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
 
       const goal = scroll.id === hoverId ? 1 : 0;
       scroll.pop = goal > scroll.pop ? Math.min(goal, scroll.pop + step) : Math.max(goal, scroll.pop - step);
+      const shown = hoverPop(scroll.pop);
       scroll.root.position.set(
-        scroll.home.x + scroll.pop * HOVER_OUT,
-        scroll.home.y + scroll.pop * HOVER_LIFT,
+        scroll.home.x + shown * HOVER_OUT,
+        scroll.home.y + shown * HOVER_LIFT,
         scroll.home.z,
       );
       const shadow = scroll.root.getObjectByName("shadow");
@@ -4531,7 +4312,10 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   }
 
   /**
-   * Projects a world point to stage pixels, or null when it is behind the camera.
+   * Projects a world point to stage pixels.
+   *
+   * `point` is the world point. Returns the stage pixel, or null when the
+   * point is behind the camera. Does not move the camera.
    */
   function project(point: Vector3): { left: number; top: number } | null {
     scratch.copy(point);
@@ -4549,6 +4333,11 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
 
   /**
    * Places the shelf tooltip over the hovered roll, or hides it.
+   *
+   * Takes no parameters. Returns nothing. Hides the tip when no shelf roll is
+   * hovered or the roll is behind the camera. Otherwise writes the clipped
+   * title, and the note when there is one, and places the tip just above the
+   * lifted roll.
    */
   function updateTip(): void {
     const scroll = scrolls.find((item) => item.id === hoverId && item.place === "shelf");
@@ -4575,7 +4364,15 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   }
 
   /**
-   * Eases pitch, eye height, field of view, and the walk sway toward the current shot.
+   * Eases pitch, eye height, field of view, and the walk sway toward the
+   * current shot.
+   *
+   * `dt` is the frame time in seconds. `time` is the clock in seconds.
+   * Returns nothing. A snap or reduced motion jumps to the shot. The table,
+   * page, and overhead eyes rise with the writing desk. A flying establish
+   * shot holds a low eye. Walk sway runs only during a walk. The shelf shot
+   * dollies back. After a drink the camera rolls a little. Clears the snap
+   * flag at the end.
    */
   function frameEyes(dt: number, time: number): void {
     const want = gazePitch ?? pitchFor(shot);
@@ -4622,9 +4419,15 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
 
   /**
    * Stores the view, picks its shot, and tells the desk.
+   *
+   * `next` is the view to enter. Returns nothing. Maps the view onto a camera
+   * shot. An open, unsealed scroll on the table is shown flat. Syncs the
+   * blank page, rebuilds what the pointer can hit, and calls the view hook.
    */
   function setView(next: HallView): void {
     view = next;
+    // Each stance has its own lens. The interior stand uses the stand shot;
+    // the porch uses the window shot.
     if (next === "gate") {
       shot = "gate";
     } else if (next === "start") {
@@ -4650,6 +4453,11 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
 
   /**
    * Starts a coin flip, or settles it at once when motion is reduced.
+   *
+   * `coin` is the coin to flip. Returns nothing. A coin already flipping is
+   * left alone. Parents the coin to the scene if a flip took it. Reduced
+   * motion settles the coin and calls the coin hook at once. Otherwise starts
+   * the flip clock.
    */
   function flipCoin(coin: Coin): void {
     if (coin.flipMs > 0) {
@@ -4673,7 +4481,12 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   }
 
   /**
-   * Starts a sip from the mug. A second call while one is in progress does nothing.
+   * Starts a sip from the mug.
+   *
+   * Takes no parameters. Returns nothing. A second call while one is in
+   * progress does nothing. Records the start time. Reduced motion marks the
+   * sip as already taken and calls the sip hook at once. The mug itself is
+   * moved in the render loop.
    */
   function drink(): void {
     if (drinkBegan !== 0) {
@@ -4688,12 +4501,20 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   }
 
   /**
-   * If the stance is outside the front or the side doors, walks it back to the interior
-   * stand. False when a newer move cancelled it.
+   * If the stance is outside the front or the side doors, walks it back to the
+   * interior stand.
+   *
+   * `token` is the move token for this walk. Returns false when a newer move
+   * cancelled it, otherwise true. The gate lens looks up and the window lens
+   * frames the valley, so both walks in use the standing lens. Shuts the
+   * glass when coming in from the side.
    */
   async function enterHallIfNeeded(token: number): Promise<boolean> {
     const frontOutside = stance.position.z > ROOM.front + 0.2;
     if (frontOutside) {
+      // The gate lens looks up at the gable. The walk inside uses the standing lens.
+      shot = "stand";
+      gazePitch = null;
       await beginWalk(frontThreshold.x, frontThreshold.z, restPoint.x, restPoint.z);
       if (token !== moveToken) {
         return false;
@@ -4710,12 +4531,23 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
     }
 
     windowGoal = 0;
+    // The window lens frames the valley. The walk inside uses the standing lens.
+    shot = "stand";
+    gazePitch = null;
     await beginWalk(doorThreshold.x, doorThreshold.z, restPoint.x, restPoint.z);
     return token === moveToken;
   }
 
   /**
-   * Comes inside if needed, shuts the glass doors, and walks to the shelf stand.
+   * Comes inside if needed, shuts the glass doors, and walks to the shelf
+   * stand.
+   *
+   * Takes no parameters. Returns a promise that settles when the walk ends or
+   * a newer move cancels it. Does nothing while a scripted move is running.
+   * The shelf lens is wide and pulled back to frame the rack, so the walk
+   * uses the standing lens and that framing waits until the feet arrive.
+   * Marks the hall scripted, stops the crickets, and switches to the shelf
+   * view on arrival.
    */
   async function goShelf(): Promise<void> {
     if (scripted) {
@@ -4730,8 +4562,15 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
         return;
       }
       windowGoal = 0;
-      setView("shelf");
+      // The shelf lens is wide and pulled back. The walk uses the standing
+      // lens, and that framing waits until the feet arrive.
+      shot = "stand";
       await beginWalk(shelfStand.x, shelfStand.z, shelfLook.x, shelfLook.z);
+      if (token !== moveToken) {
+        return;
+      }
+
+      setView("shelf");
     } finally {
       if (token === moveToken) {
         scripted = false;
@@ -4740,15 +4579,46 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   }
 
   /**
-   * A point on the writing desk in world space. With no placed table the desk
-   * is at the origin and the point stays where the handmade cabin put it.
+   * A point on the writing desk in world space.
+   *
+   * `x`, `y`, and `z` are the handmade-cabin coordinates. Returns the world
+   * point. With no placed table the desk is at the origin and the point stays
+   * where the handmade cabin put it. Does not move the desk.
    */
   function deskPoint(x: number, y: number, z: number): { x: number; y: number; z: number } {
     return framePoint(writing, { x, y, z });
   }
 
   /**
+   * Turns the head to a yaw over a duration.
+   *
+   * `to` is the target yaw. `ms` is the duration. Returns a promise that
+   * settles when the turn ends or a newer job replaces it. Reduced motion or
+   * a non-positive duration jumps. A job already running is dropped so this
+   * turn can start. Does not move the feet.
+   */
+  function easeYaw(to: number, ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      if (job) {
+        const previous = job;
+        job = null;
+        previous.resolve();
+      }
+      if (reducedMotion() || ms <= 0) {
+        stance.rotation.y = to;
+        resolve();
+        return;
+      }
+      job = { kind: "turn", fromYaw: stance.rotation.y, toYaw: to, start: performance.now(), ms, resolve };
+    });
+  }
+
+  /**
    * Stands the visitor at the desk and turns them toward the page.
+   *
+   * Takes no parameters. Returns nothing. Places the stance at the table
+   * stand on the writing desk and yaws it toward the page. Does not change
+   * the camera shot.
    */
   function standAtTable(): void {
     const stand = deskPoint(tableStand.x, tableStand.y, tableStand.z);
@@ -4758,10 +4628,15 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   }
 
   /**
-   * Walks to the desk and looks across the page. Waits until the saved yard
-   * has placed the desk, so the first walk does not start at the origin.
+   * Walks to the desk and looks across the page.
+   *
+   * Takes no parameters. Returns a promise that settles when the walk ends.
+   * Waits until the saved yard has placed the desk, so the first walk does
+   * not start at the origin. Then walks to the table stand.
    */
   async function walkToTable(): Promise<void> {
+    // The saved yard may move the desk. Walking before that lands would start
+    // from the origin.
     await yardReady;
     const stand = deskPoint(tableStand.x, tableStand.y, tableStand.z);
     const look = deskPoint(tableLook.x, 0, tableLook.z);
@@ -4769,7 +4644,14 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   }
 
   /**
-   * Comes inside if needed, shuts the glass doors, and walks to the table stand.
+   * Comes inside if needed, shuts the glass doors, and walks to the table
+   * stand.
+   *
+   * Takes no parameters. Returns a promise that settles when the walk ends or
+   * a newer move cancels it. Does nothing while a scripted move is running.
+   * The table lens looks down, so it waits until the feet arrive. Marks the
+   * hall scripted, waits for the yard, stops the crickets, and switches to
+   * the table view on arrival.
    */
   async function goTable(): Promise<void> {
     if (scripted) {
@@ -4785,8 +4667,13 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
         return;
       }
       windowGoal = 0;
-      setView("table");
+      // The table lens looks down. It waits until the feet arrive.
       await walkToTable();
+      if (token !== moveToken) {
+        return;
+      }
+
+      setView("table");
     } finally {
       if (token === moveToken) {
         scripted = false;
@@ -4795,8 +4682,12 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   }
 
   /**
-   * Shows either the built shell or the handmade room. Called only when a placed
-   * door is the entrance, so the two are never on screen together.
+   * Shows either the built shell or the handmade room.
+   *
+   * `crossed` is whether the visitor has come through the placed door.
+   * Returns nothing. Called only when a placed door is the entrance, so the
+   * two are never on screen together. Sets visibility on the handmade room,
+   * the saved yard, and the cabin skin, then hides the extra table.
    */
   function applyCrossing(crossed: boolean): void {
     const show = entryShows(crossed);
@@ -4813,8 +4704,11 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   }
 
   /**
-   * Hides the shell's table while the room is showing the writing desk, so the
-   * two copies are never on screen together.
+   * Hides the shell's table while the room is showing the writing desk.
+   *
+   * Takes no parameters. Returns nothing. Does nothing when the saved yard is
+   * missing. Otherwise shows each shell table only when the handmade room is
+   * hidden, so the two copies are never on screen together.
    */
   function syncShellTable(): void {
     const shell = scene.getObjectByName("saved-yard");
@@ -4829,15 +4723,18 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   }
 
   /**
-   * Yaws the placed door by the same amount as the built-in leaf. The hinge is
-   * used once the model has loaded; until then the whole piece turns.
+   * Yaws the placed door by the same amount as the built-in leaf.
+   *
+   * `open` is the swing from 0 to 1. Returns nothing. Does nothing when the
+   * saved yard is missing. The hinge is used once the model has loaded; until
+   * then the whole piece turns from its base yaw.
    */
   function swingPlaced(open: number): void {
     const shell = scene.getObjectByName("saved-yard");
     if (!shell) {
       return;
     }
-    const yaw = doorLeafYaw(open);
+    const yaw = placedHingeYaw(open);
     shell.traverse((node) => {
       if (node.userData.swing !== true) {
         return;
@@ -4855,14 +4752,20 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
 
   /**
    * The covering light, or null when the page has no overlay.
+   *
+   * Takes no parameters. Returns the entry-light element, or null. Does not
+   * change the overlay.
    */
   function entryLight(): HTMLElement | null {
     return document.getElementById("entry-light");
   }
 
   /**
-   * How bright the covering light is, from 0 to 1. A missing overlay counts as
-   * fully up so the cross is not stuck outside.
+   * How bright the covering light is, from 0 to 1.
+   *
+   * Takes no parameters. Returns the overlay opacity. A missing overlay
+   * counts as fully up so the cross is not stuck outside. A value that is
+   * not a number counts as 0. Does not change the overlay.
    */
   function readEntryLight(): number {
     const el = entryLight();
@@ -4874,8 +4777,13 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   }
 
   /**
-   * Fades the covering light. Reduced motion jumps, because the move underneath
-   * is hidden either way.
+   * Fades the covering light.
+   *
+   * `to` is the target opacity. Returns a promise that settles when the fade
+   * ends or a newer fade replaces it. A missing overlay resolves at once.
+   * Reduced motion jumps, because the move underneath is hidden either way.
+   * A newer fade replaces one that is still running. The fade eases, so the
+   * light does not blink on or off.
    */
   function fadeEntryLight(to: number): Promise<void> {
     const el = entryLight();
@@ -4884,8 +4792,11 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
     }
     const from = Number(el.style.opacity || "0");
     const startFrom = Number.isFinite(from) ? from : 0;
+    const fade = ++entryFade;
     if (reducedMotion()) {
-      el.style.opacity = String(to);
+      if (fade === entryFade) {
+        el.style.opacity = String(to);
+      }
       return Promise.resolve();
     }
     const ms = 420;
@@ -4893,10 +4804,18 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
     return new Promise((resolve) => {
       /**
        * One frame of the fade.
+       *
+       * Takes no parameters. Returns nothing. Stops and resolves when a newer
+       * fade has taken over. Otherwise eases the overlay opacity and asks for
+       * another frame until the fade ends.
        */
       const step = (): void => {
+        if (fade !== entryFade) {
+          resolve();
+          return;
+        }
         const k = Math.min(1, (performance.now() - started) / ms);
-        el.style.opacity = String(startFrom + (to - startFrom) * k);
+        el.style.opacity = String(startFrom + (to - startFrom) * smoothstep(k));
         if (k < 1) {
           requestAnimationFrame(step);
           return;
@@ -4908,9 +4827,15 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   }
 
   /**
-   * Opens the placed door, covers the view, then reveals the handmade room.
-   * The shell is already hidden before the light fades, so the two rooms never
-   * show at once.
+   * Covers the view, opens the placed door, then walks into the handmade room.
+   *
+   * `token` is the move token for this entry. Returns false when there is no
+   * placed door or a newer move cancelled it, otherwise true. The light is
+   * fully up before the leaf moves. The yard and the handmade room do not
+   * share a floor, so the feet are set in the doorway while the light is up.
+   * The light then fades, and a short walk goes from the doorway to the
+   * interior stand. The gate lens looks up at the gable, so the walk up to
+   * the door uses the standing lens. Holds the walk sway still for the entry.
    */
   async function playPlacedEntry(token: number): Promise<boolean> {
     if (!placedDoor) {
@@ -4920,18 +4845,20 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
     try {
       applyCrossing(false);
       const approach = doorApproach(placedDoor.position, placedDoor.rotation[1]);
-      setView("gate");
+      // The gate lens looks up at the gable. The walk up to the door uses the standing lens.
+      shot = "stand";
+      gazePitch = null;
       await beginWalk(approach.stand.x, approach.stand.z, approach.look.x, approach.look.z);
       if (token !== moveToken) {
         return false;
       }
       stance.position.y = placedDoor.position[1];
-      await swingFrontDoor(true);
-      if (token !== moveToken) {
-        return false;
-      }
       await fadeEntryLight(1);
       if (token !== moveToken || !canCross(readEntryLight())) {
+        return false;
+      }
+      await swingFrontDoor(true);
+      if (token !== moveToken) {
         return false;
       }
       applyCrossing(true);
@@ -4939,15 +4866,24 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
       windowGoal = 0;
       gateOpen = false;
       setView("start");
-      stance.position.set(restPoint.x, 0, restPoint.z);
-      stance.rotation.y = yawToFace(restPoint, standLook);
+      // The light still hides the room. The feet land in the doorway so the walk
+      // that follows is the only move the visitor sees.
+      stance.position.set(frontThreshold.x, 0, frontThreshold.z);
+      stance.rotation.y = yawToFace(frontThreshold, standLook);
       gazePitch = null;
       snap = true;
+      await fadeEntryLight(0);
+      if (token !== moveToken) {
+        return false;
+      }
+      await beginWalk(restPoint.x, restPoint.z, standLook.x, standLook.z);
+      if (token !== moveToken) {
+        return false;
+      }
       frontDoorGoal = 0;
       frontDoorRaw = 0;
       frontDoorOpen = 0;
       swingPlaced(0);
-      await fadeEntryLight(0);
       hooks.onDoorShut();
       return true;
     } finally {
@@ -4957,6 +4893,11 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
 
   /**
    * Sets the front door's goal and waits for the swing.
+   *
+   * `open` is whether the door should open. Returns a promise that settles
+   * when the wait ends. Sets the door goal. Reduced motion jumps the swing
+   * to that goal after a zero wait. The leaf itself is stepped in the render
+   * loop.
    */
   async function swingFrontDoor(open: boolean): Promise<void> {
     frontDoorGoal = open ? 1 : 0;
@@ -4968,27 +4909,28 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   }
 
   /**
-   * Opens or shuts both glass leaves and waits for the swing.
-   */
-  async function swingGlassDoors(open: boolean): Promise<void> {
-    windowGoal = open ? 1 : 0;
-    await wait(reducedMotion() ? 0 : 720);
-  }
-
-  /**
-   * Plays the beats from outside the glass doors into the interior stand.
-   * The single front leaf stays shut. Both glass leaves open, then shut once
-   * the visitor is inside.
+   * Plays the beats from outside the front door into the handmade room.
+   *
+   * `token` is the move token for this entry. Returns false when a newer move
+   * cancelled it, otherwise true. The light is fully up before the leaf
+   * swings, and it stays up until the visitor is inside, so the interior is
+   * hidden for the whole opening. The window lens frames the valley and the
+   * gate lens looks up, so the walk to the steps uses the standing lens.
+   * Holds the walk sway still, then shuts the door and fades the light.
    */
   async function playDoorEntry(token: number): Promise<boolean> {
     entrySteady = true;
     try {
-      for (const beat of glassEntryBeats()) {
+      for (const beat of doorEntryBeats()) {
         if (token !== moveToken) {
           return false;
         }
         if (beat.kind === "open") {
-          await swingGlassDoors(true);
+          await fadeEntryLight(1);
+          if (token !== moveToken || !canCross(readEntryLight())) {
+            return false;
+          }
+          await swingFrontDoor(true);
           continue;
         }
         if (beat.kind === "shut") {
@@ -4997,6 +4939,13 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
         if (beat.kind === "enter" || beat.kind === "stance") {
           gateOpen = false;
           setView("start");
+          // The outdoor door view looks down. Once the walk is inside, the room uses its own pitch.
+          gazePitch = null;
+        }
+        if (beat.kind === "step") {
+          // The window lens frames the valley and the gate lens looks up. The walk to the steps uses the standing lens.
+          shot = "stand";
+          gazePitch = null;
         }
         await beginWalk(beat.to.x, beat.to.z, beat.look.x, beat.look.z);
       }
@@ -5009,7 +4958,7 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
       if (frontLeaf) {
         frontLeaf.rotation.y = 0;
       }
-      await swingGlassDoors(false);
+      await fadeEntryLight(0);
       hooks.onDoorShut();
       return true;
     } finally {
@@ -5018,8 +4967,15 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   }
 
   /**
-   * Goes to the front gate. The first visit snaps there for the arrival; later visits walk
-   * out.
+   * Goes to the front gate.
+   *
+   * `canEnter` is whether the front door can be entered. Returns a promise
+   * that settles when the arrival or the walk ends, or a newer move cancels
+   * it. The first visit snaps there for the arrival; later visits walk out.
+   * The gate lens looks up at the gable and the window lens frames the
+   * valley, so a walk from inside or the porch keeps the standing lens until
+   * the feet arrive. Marks the hall scripted, waits for the yard, and starts
+   * the crickets on arrival.
    */
   async function goGate(canEnter: boolean): Promise<void> {
     const token = ++moveToken;
@@ -5036,18 +4992,20 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
         introduced = true;
         windowGoal = 0;
         setView("gate");
+        const arrivalDoor = placedDoor ?? {
+          position: fallbackFrontDoor.position,
+          rotation: [0, fallbackFrontDoor.yaw, 0] as const,
+        };
+        const arrival = doorView(arrivalDoor.position, arrivalDoor.rotation[1]);
         if (placedDoor) {
           outsideShell = true;
           applyCrossing(false);
-          const approach = doorApproach(placedDoor.position, placedDoor.rotation[1]);
-          stance.position.set(approach.stand.x, placedDoor.position[1], approach.stand.z);
-          stance.rotation.y = yawToFace(approach.stand, approach.look);
         } else {
           outsideShell = false;
-          stance.position.set(windowStand.x, 0, windowStand.z);
-          stance.rotation.y = yawToFace(windowStand, { x: ROOM.east, z: WINDOW_Z });
         }
-        gazePitch = null;
+        stance.position.set(arrival.stand.x, arrivalDoor.position[1], arrival.stand.z);
+        stance.rotation.y = yawToFace(arrival.stand, arrival.look);
+        gazePitch = DOOR_VIEW_PITCH;
         shot = "gate";
         snap = true;
         document.body.dataset.arrival = "scene";
@@ -5064,11 +5022,12 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
         return;
       }
       if (outsideShell && placedDoor) {
-        const approach = doorApproach(placedDoor.position, placedDoor.rotation[1]);
+        const approach = doorView(placedDoor.position, placedDoor.rotation[1]);
         windowGoal = 0;
         setView("gate");
         stance.position.set(approach.stand.x, placedDoor.position[1], approach.stand.z);
         stance.rotation.y = yawToFace(approach.stand, approach.look);
+        gazePitch = DOOR_VIEW_PITCH;
         snap = true;
         startCrickets();
         refreshPickables();
@@ -5076,25 +5035,24 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
       }
       const sideOutside = stance.position.x > ROOM.east - 0.2;
       if (!placedDoor) {
-        setView("gate");
-        if (!sideOutside) {
-          windowGoal = 1;
-          await wait(reducedMotion() ? 0 : 720);
-          if (token !== moveToken) {
-            return;
-          }
-          await beginWalk(doorThreshold.x, doorThreshold.z, windowStand.x, windowStand.z);
-          if (token !== moveToken) {
-            return;
-          }
-          await beginWalk(windowStand.x, windowStand.z, ROOM.east, WINDOW_Z);
-          if (token !== moveToken) {
-            return;
-          }
-        } else {
-          stance.position.set(windowStand.x, 0, windowStand.z);
-          stance.rotation.y = yawToFace(windowStand, { x: ROOM.east, z: WINDOW_Z });
+        const arrival = doorView(fallbackFrontDoor.position, fallbackFrontDoor.yaw);
+        const atDoor = Math.abs(stance.position.x - arrival.stand.x) < 0.8 && stance.position.z > arrival.stand.z - 0.4;
+        if (atDoor) {
+          setView("gate");
+          gazePitch = DOOR_VIEW_PITCH;
+          stance.position.set(arrival.stand.x, 0, arrival.stand.z);
+          stance.rotation.y = yawToFace(arrival.stand, arrival.look);
           snap = true;
+        } else {
+          // The gate lens looks up at the gable. The walk out keeps the standing lens.
+          shot = "stand";
+          gazePitch = null;
+          await beginWalk(arrival.stand.x, arrival.stand.z, arrival.look.x, arrival.look.z);
+          if (token !== moveToken) {
+            return;
+          }
+          setView("gate");
+          gazePitch = DOOR_VIEW_PITCH;
         }
         windowGoal = 0;
         startCrickets();
@@ -5103,6 +5061,9 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
       }
       if (sideOutside) {
         windowGoal = 0;
+        // The window lens frames the valley. The step inside uses the standing lens.
+        shot = "stand";
+        gazePitch = null;
         await beginWalk(doorThreshold.x, doorThreshold.z, restPoint.x, restPoint.z);
         if (token !== moveToken) {
           return;
@@ -5110,12 +5071,14 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
       }
       const alreadyFront = stance.position.z > ROOM.front + 0.2;
       windowGoal = 0;
-      setView("gate");
       if (alreadyFront) {
+        setView("gate");
         stance.position.set(frontStand.x, 0, frontStand.z);
         stance.rotation.y = yawToFace(frontStand, frontLook);
         snap = true;
       } else {
+        shot = "stand";
+        gazePitch = null;
         await beginWalk(frontThreshold.x, frontThreshold.z, frontStand.x, frontStand.z);
         if (token !== moveToken) {
           return;
@@ -5124,6 +5087,7 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
         if (token !== moveToken) {
           return;
         }
+        setView("gate");
       }
       startCrickets();
       refreshPickables();
@@ -5135,7 +5099,11 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   }
 
   /**
-   * Sets whether the front door can be entered, and refreshes what the pointer can hit.
+   * Sets whether the front door can be entered, and refreshes what the
+   * pointer can hit.
+   *
+   * `canEnter` is whether the door is open to enter. Returns nothing. Stores
+   * the flag and rebuilds the pickable list.
    */
   function setGateOpen(canEnter: boolean): void {
     gateOpen = canEnter;
@@ -5143,8 +5111,13 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   }
 
   /**
-   * Returns to the interior stand, through the front door when the visitor is still outside
-   * it.
+   * Returns to the interior stand.
+   *
+   * Takes no parameters. Returns a promise that settles when the walk or
+   * entry ends, or a newer move cancels it. From the porch the walk comes
+   * back through the glass doors. The front-door entry runs only when the
+   * visitor is still outside that door. A placed-door arrival plays the
+   * covered entry. Otherwise walks to the rest point. Stops the crickets.
    */
   async function goStart(): Promise<void> {
     const token = ++moveToken;
@@ -5160,7 +5133,32 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
     const sideOutside = stance.position.x > ROOM.east - 0.2;
     const frontOutside = stance.position.z > ROOM.front + 0.2;
     stopCrickets();
-    if (!outsideShell && (frontOutside || sideOutside)) {
+    if (!outsideShell && sideOutside && !frontOutside) {
+      scripted = true;
+      try {
+        // The valley lens looks out. The walk back uses the standing lens, and the
+        // doors stay open until the feet are in the opening.
+        shot = "stand";
+        gazePitch = null;
+        const exit = patioWalk();
+        if (!(await waitForGlassOpen(token))) {
+          return;
+        }
+        await beginWalk(exit.via.x, exit.via.z, restPoint.x, restPoint.z);
+        if (token !== moveToken) {
+          return;
+        }
+        windowGoal = 0;
+        setView("start");
+        await beginWalk(restPoint.x, restPoint.z, standLook.x, standLook.z);
+      } finally {
+        if (token === moveToken) {
+          scripted = false;
+        }
+      }
+      return;
+    }
+    if (!outsideShell && frontOutside) {
       scripted = true;
       try {
         if (!(await playDoorEntry(token))) {
@@ -5195,7 +5193,47 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   }
 
   /**
-   * Opens the glass doors and walks out to the porch stand, then starts the crickets.
+   * Holds the walk until the glass leaves have swung open.
+   *
+   * `token` is the move token for this wait. Returns false when a newer move
+   * cancelled it or the doors did not open, otherwise true. Sets the glass
+   * goal open. Reduced motion snaps the leaves open. The swing follows each
+   * frame, and a slow frame still moves the feet on the clock, so a fixed
+   * pause can end while the doors are shut.
+   */
+  async function waitForGlassOpen(token: number): Promise<boolean> {
+    windowGoal = 1;
+    if (reducedMotion()) {
+      windowRaw = 1;
+      windowOpen = 1;
+      setGlassOpen(windowRoot, windowOpen);
+      return token === moveToken;
+    }
+
+    const started = performance.now();
+    while (windowOpen < 0.98) {
+      if (token !== moveToken) {
+        return false;
+      }
+      if (performance.now() - started > 20000) {
+        break;
+      }
+      await wait(40);
+    }
+
+    return token === moveToken && windowOpen >= 0.98;
+  }
+
+  /**
+   * Opens the glass doors, walks through the opening, and stops at the rail
+   * looking at the valley.
+   *
+   * Takes no parameters. Returns a promise that settles when the walk ends or
+   * a newer move cancels it. Does nothing while a scripted move is running.
+   * Someone already on the side porch does not step back in. Coming from the
+   * front door, the walk inside keeps the standing lens. Marks the hall
+   * scripted, stops the crickets, waits for the leaves to open, and starts
+   * the crickets on the porch.
    */
   async function goWindow(): Promise<void> {
     if (scripted) {
@@ -5206,13 +5244,28 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
     scripted = true;
     try {
       stopCrickets();
+      const sideOutside = stance.position.x > ROOM.east - 0.2;
       const frontOutside = stance.position.z > ROOM.front + 0.2;
-      if (frontOutside) {
+      if (!sideOutside && frontOutside) {
+        shot = "stand";
+        gazePitch = null;
         await beginWalk(frontThreshold.x, frontThreshold.z, restPoint.x, restPoint.z);
         if (token !== moveToken) {
           return;
         }
         await beginWalk(restPoint.x, restPoint.z, standLook.x, standLook.z);
+        if (token !== moveToken) {
+          return;
+        }
+      }
+      const exit = patioWalk();
+      if (!sideOutside) {
+        // Face the glass before it swings, so the opening stays in frame.
+        setView("window");
+        await easeYaw(
+          yawToFace({ x: stance.position.x, z: stance.position.z }, { x: exit.via.x, z: exit.via.z }),
+          480,
+        );
         if (token !== moveToken) {
           return;
         }
@@ -5224,12 +5277,18 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
       }
 
       setView("window");
-      await beginWalk(doorThreshold.x, doorThreshold.z, windowStand.x, windowStand.z);
-      if (token !== moveToken) {
+      if (!sideOutside) {
+        await beginWalk(exit.via.x, exit.via.z, exit.stand.x, exit.stand.z);
+        if (token !== moveToken) {
+          return;
+        }
+      }
+      // The doorway walk stays inside. The next walk crosses the glass, so it
+      // waits until the leaves are open.
+      if (!(await waitForGlassOpen(token))) {
         return;
       }
-
-      await beginWalk(windowStand.x, windowStand.z, windowLook.x, windowLook.z);
+      await beginWalk(exit.stand.x, exit.stand.z, exit.look.x, exit.look.z);
       if (token !== moveToken) {
         return;
       }
@@ -5244,7 +5303,12 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
 
   // Pads stay invisible so they are not part of the shelf walk target. Show them for this one ray.
   /**
-   * The shelf roll in the cubby under the pointer. The pads are shown only for this ray.
+   * The shelf roll in the cubby under the pointer.
+   *
+   * Takes no parameters. Returns that roll, or undefined when the ray misses
+   * or the cubby is empty. The pads are shown only for this ray, then hidden
+   * again unless a cubby is being chosen. When several rolls share a cubby,
+   * picks the nearest to the hit point. Does not open the roll.
    */
   function scrollInCubbyAlongRay(): ScrollMesh | undefined {
     for (const pad of cubbyPads) {
@@ -5277,11 +5341,21 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   }
 
   /**
-   * Handles a click: a cubby choice, the gate door, a caret, or a walk, coin, sip, raven, or
-   * scroll.
+   * Handles a click: a cubby choice, the gate door, a caret, or a walk, coin,
+   * sip, raven, or scroll.
+   *
+   * `kind`, `id`, and `index` name the hit. `hit` is the optional ray hit,
+   * used to place the caret on the page. Returns nothing. A cubby choice
+   * takes only a free cubby. A scripted move ignores the click. The bedroom
+   * door does nothing. At the gate, an open door asks the desk to enter. On
+   * the page, a click places the caret. From the table, the coin, mug, raven,
+   * scroll, and blank respond. On the shelf, a roll opens. The porch has no
+   * click targets. From the interior stand, the shelf, table, and patio start
+   * their walks.
    */
   function act(kind: string, id: string, index: number, hit?: Intersection): void {
     if (pickingCubby) {
+      // While a cubby is being chosen, only a free cubby takes the click.
       if (kind === "cubby" && nextSeatIn(index, takenSeats()) >= 0) {
         cubbyChoice?.(index);
       }
@@ -5292,11 +5366,13 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
       return;
     }
 
+    // The bedroom door is inert. It is not a walk and not a room.
     if (kind === "bedroom") {
       return;
     }
 
     if (view === "gate") {
+      // At the gate, only an open door starts the entry. Other hits do nothing.
       if ((kind === "door" || kind === "window") && gateOpen) {
         hooks.onEnterDoor();
       }
@@ -5355,49 +5431,56 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
     }
 
     if (view === "shelf") {
+      // The roll's end is a small target. A miss still asks which cubby the
+      // pointer is over.
       const chosen = kind === "scroll" ? id : (scrollInCubbyAlongRay()?.id ?? "");
       const scroll = scrolls.find((item) => item.id === chosen && item.place === "shelf");
       if (scroll) {
         hooks.onOpenScroll(scroll.id);
-        return;
-      }
-    }
-
-    if (kind === "shelf" || (kind === "scroll" && view !== "shelf")) {
-      if (view !== "shelf") {
-        void goShelf();
       }
       return;
     }
 
-    if (kind === "table") {
+    // The porch has no click targets. Back is the only control, and it is not a canvas hit.
+    if (view === "window") {
+      return;
+    }
+
+    // Only the interior stand offers the shelf, table, and patio walks.
+    const walks = insideWalks(view);
+    if (walks.shelf && (kind === "shelf" || kind === "scroll")) {
+      void goShelf();
+      return;
+    }
+
+    if (walks.table && kind === "table") {
       void goTable();
       return;
     }
 
-    if (kind === "window") {
-      if (view !== "window") {
-        void goWindow();
-      } else {
-        void goStart();
-      }
-      return;
-    }
-
-    if (kind === "door") {
-      void goGate(true);
+    if (walks.patio && kind === "window") {
+      void goWindow();
     }
   }
 
   /**
-   * Moves a scroll along the carry curve. Resolves false when a newer move cancelled it.
+   * Moves a scroll along the carry curve.
+   *
+   * `scroll` is the roll to move. `from` and `to` are the flight ends. `ms`
+   * is the duration. `token` is the move token. Returns a promise that
+   * settles true when the glide ends, or false when a newer move cancelled
+   * it. Reduced motion jumps to the end. Moves the scroll root each frame.
    */
   function glide(scroll: ScrollMesh, from: Vector3, to: Vector3, ms: number, token: number): Promise<boolean> {
     const duration = reducedMotion() ? 0 : ms;
     const started = performance.now();
     return new Promise((resolve) => {
       /**
-       * One frame of the glide. Stops early when the move token has changed.
+       * One frame of the glide.
+       *
+       * Takes no parameters. Returns nothing. Stops early and resolves false
+       * when the move token has changed. Otherwise places the scroll on the
+       * carry curve and asks for another frame until the glide ends.
        */
       const step = (): void => {
         if (token !== moveToken) {
@@ -5420,8 +5503,15 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   }
 
   /**
-   * Flies a shelf roll to the table while the visitor walks to the table stand, then opens
-   * it.
+   * Flies a shelf roll to the table while the visitor walks to the table
+   * stand, then opens it.
+   *
+   * `id` is the draft id. Returns a promise that settles when the carry ends
+   * or a newer move cancels it. Does nothing while a scripted move is
+   * running. The desk can show during the walk. The table lens looks down, so
+   * it waits until the feet arrive and the roll stays in view. Marks the hall
+   * scripted, sends other open rolls back to the shelf, and lays the carried
+   * roll on the table.
    */
   async function carry(id: string): Promise<void> {
     if (scripted) {
@@ -5460,8 +5550,16 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
       const spot = deskPoint(SCROLL_AT.x, SCROLL_AT.y, SCROLL_AT.z);
       const to = new Vector3(spot.x, spot.y, spot.z);
       const flight = glide(scroll, from, to, 1100, token);
+      const roomShot = shot;
+      // The desk can show during the walk. The table lens looks down, so the
+      // walk keeps the room shot and the table framing waits until the feet
+      // arrive and the roll stays in view.
       setView("table");
+      shot = roomShot;
       await walkToTable();
+      if (token === moveToken) {
+        shot = "table";
+      }
       const arrived = await flight;
       if (!arrived || token !== moveToken) {
         return;
@@ -5478,7 +5576,13 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   }
 
   /**
-   * Drops a draft open on the table and snaps the stand there, without the carry walk.
+   * Drops a draft open on the table and snaps the stand there, without the
+   * carry walk.
+   *
+   * `id` is the draft id. Returns nothing. An empty id does nothing. A draft
+   * already open at the table does nothing. Makes the scroll when needed,
+   * sends other open rolls back to the shelf, cancels a running walk, snaps
+   * the table shot, and switches to the table view.
    */
   function presentDraft(id: string): void {
     if (!id) {
@@ -5515,6 +5619,7 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
     seatedId = id;
     layoutShelf();
     standAtTable();
+    // This path skips the carry walk, so the table lens snaps instead of easing.
     pitch = pitchFor("table");
     camera.fov = fovFor("table");
     camera.updateProjectionMatrix();
@@ -5524,14 +5629,24 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
 
   /**
    * True when some cubby still has an open seat.
+   *
+   * Takes no parameters. Returns whether a free seat remains. Does not move
+   * any roll.
    */
   function shelfHasRoom(): boolean {
     return nextOpenSeat(takenSeats()) !== null;
   }
 
   /**
-   * Lifts the open scroll, lets the visitor pick a cubby, and sets the roll there. False if
-   * that is cancelled.
+   * Lifts the open scroll, lets the visitor pick a cubby, and sets the roll
+   * there.
+   *
+   * Takes no parameters. Returns a promise that settles true when the roll is
+   * placed, or false when there is no open scroll, a scripted move is
+   * running, the shelf is full, or the choice is cancelled. The shelf view
+   * can show while they choose. The wide shelf lens waits until the feet
+   * arrive, so the walk uses the standing lens. A cancel puts the sealed roll
+   * back on the table.
    */
   async function shelveOpen(): Promise<boolean> {
     if (!openScroll || scripted || !shelfHasRoom()) {
@@ -5554,11 +5669,17 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
       }
 
       setView("shelf");
+      // The wide shelf lens waits until the feet arrive, so the walk uses the
+      // standing lens.
+      shot = "stand";
       showCubbyChoice(true);
       const walk = beginWalk(shelfStand.x, shelfStand.z, shelfLook.x, shelfLook.z);
       const chosen = await new Promise<number>((resolve) => {
         /**
          * Records the cubby the visitor picked and ends the wait.
+         *
+         * `index` is the chosen cubby. Returns nothing. Clears the choice
+         * handlers and resolves the wait with that cubby.
          */
         cubbyChoice = (index) => {
           cubbyChoice = null;
@@ -5567,6 +5688,9 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
         };
         /**
          * Ends the wait with no cubby chosen.
+         *
+         * Takes no parameters. Returns nothing. Clears the choice handlers
+         * and resolves the wait with -1.
          */
         cancelChoice = () => {
           cubbyChoice = null;
@@ -5583,6 +5707,7 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
         return false;
       }
 
+      shot = "shelf";
       scroll.cubby = chosen;
       scroll.seat = -1;
       scroll.place = "shelf";
@@ -5623,10 +5748,16 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   }
 
   /**
-   * Sends every scroll back to the shelf and walks to the interior stand. Skipped during a
-   * shot preview.
+   * Sends every scroll back to the shelf and walks to the interior stand.
+   *
+   * Takes no parameters. Returns a promise that settles when the walk ends or
+   * a newer move cancels it. Skipped during a scripted move or a shot
+   * preview. Hides the parcel, clears the open scroll, shuts the glass,
+   * switches to the stand, and walks to the rest point.
    */
   async function browse(): Promise<void> {
+    // A shot preview already placed the camera. Walking to the stand would
+    // undo that still.
     if (scripted || new URLSearchParams(window.location.search).get("shot")) {
       return;
     }
@@ -5665,7 +5796,14 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   // Tuning: SEAL_WAIT_MS = longest wait for a running move before giving up on the roll (the seal still saves).
   const SEAL_WAIT_MS = 4000;
   /**
-   * Waits out a walk already in progress, then rolls the open sheet and stamps the wax.
+   * Waits out a walk already in progress, returns to the table stand, then
+   * rolls the open sheet and stamps the wax.
+   *
+   * Takes no parameters. Returns a promise that settles when the seal ends,
+   * the wait runs out, or a newer move cancels it. The roll itself does not
+   * move the camera. Coming from the page, the walk uses the standing lens so
+   * the table framing waits until the feet arrive. Marks the hall scripted
+   * and lays the sealed roll when the stamp finishes.
    */
   async function rollAndSeal(): Promise<void> {
     for (let waited = 0; scripted && waited < SEAL_WAIT_MS; waited += 50) {
@@ -5680,11 +5818,21 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
     const token = ++moveToken;
     stopCrickets();
     try {
-      shot = "table";
+      const fromPage = view === "page";
       if (view !== "table") {
         setView("table");
       }
 
+      // Coming from the page, the walk uses the standing lens so the table
+      // framing waits until the feet arrive. The roll itself does not move
+      // the camera.
+      shot = fromPage ? "stand" : "table";
+      await walkToTable();
+      if (token !== moveToken) {
+        return;
+      }
+
+      shot = "table";
       await beginTimed("seal", 1400);
       if (openScroll && token === moveToken) {
         laySealed(openScroll);
@@ -5698,6 +5846,12 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
 
   /**
    * Seals the open scroll and sends the raven out the doors with it.
+   *
+   * Takes no parameters. Returns a promise that settles when the send ends,
+   * the wait runs out, or there is no open scroll. Coming from the page, the
+   * visitor steps back first. The flight itself stays at the table. Marks the
+   * hall scripted, then perches the raven, shuts the glass, and turns back to
+   * the page.
    */
   async function deliverScroll(): Promise<void> {
     for (let waited = 0; scripted && waited < SEAL_WAIT_MS; waited += 50) {
@@ -5713,10 +5867,23 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
     const token = ++moveToken;
     const scroll = openScroll;
     try {
-      shot = "table";
+      const fromPage = view === "page";
       setView("table");
       laySealed(scroll);
+      if (fromPage) {
+        // Coming from the page, the visitor steps back first. The table lens
+        // looks down, so the walk uses the standing lens.
+        shot = "stand";
+        await walkToTable();
+        if (token !== moveToken) {
+          return;
+        }
+      }
+
+      shot = "table";
       standAtTable();
+      // The flight stays at the table. The gaze looks down at the sealed roll
+      // until the raven takes it.
       gazePitch = 0.9;
       if (reducedMotion()) {
         flapUntil = performance.now() + 80;
@@ -5736,7 +5903,14 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
       perchRaven();
       windowGoal = 0;
       shot = "table";
-      standAtTable();
+      const stand = deskPoint(tableStand.x, tableStand.y, tableStand.z);
+      const look = deskPoint(tableLook.x, 0, tableLook.z);
+      stance.position.set(stand.x, 0, stand.z);
+      if (reducedMotion()) {
+        stance.rotation.y = yawToFace(stand, look);
+      } else {
+        await easeYaw(yawToFace(stand, look), 560);
+      }
       if (token === moveToken) {
         scripted = false;
       }
@@ -5744,8 +5918,12 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   }
 
   /**
-   * Drops the scroll after a successful send, or lays it sealed on the table again when the
-   * send failed.
+   * Drops the scroll after a successful send, or lays it sealed on the table
+   * again when the send failed.
+   *
+   * `sent` is whether the send succeeded. Returns nothing. With no open
+   * scroll, syncs the blank and the pickables. A failed send shows the roll
+   * and lays it sealed. A successful send removes the open scroll.
    */
   function finishSend(sent: boolean): void {
     if (!openScroll) {
@@ -5765,6 +5943,10 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
 
   /**
    * Flaps the raven on its perch for a short beat.
+   *
+   * Takes no parameters. Returns a promise that settles when the beat ends or
+   * a newer move cancels it. Does nothing while a scripted move is running.
+   * Marks the hall scripted, perches the raven, and waits out the flap.
    */
   async function handToRaven(): Promise<void> {
     if (scripted) {
@@ -5786,6 +5968,13 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
 
   /**
    * Opens the glass doors and flies the raven in to its perch.
+   *
+   * Takes no parameters. Returns a promise that settles when the flight ends
+   * or a newer move cancels it. Does nothing while a scripted move is
+   * running. Stays on the room's shot. A raven shot has no eye or lens of its
+   * own, so switching to one dropped the eye and widened the view, then eased
+   * back. Marks the hall scripted, shows the parcel, and eases back to the
+   * room view after the flight.
    */
   async function arrive(): Promise<void> {
     if (scripted) {
@@ -5795,7 +5984,8 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
     scripted = true;
     const token = ++moveToken;
     try {
-      shot = "raven";
+      // Stay on the room's shot. A raven shot has no eye or lens of its own, so
+      // switching to one dropped the eye and widened the view, then eased back.
       parcel.visible = true;
       windowGoal = 1;
       await beginTimed("arrive", 1700);
@@ -5805,6 +5995,7 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
       }
       // Ease back to the room view; a snap here read as a pop after the arrival.
       shot = view === "table" ? "table" : "stand";
+      gazePitch = null;
     } finally {
       if (token === moveToken) {
         scripted = false;
@@ -5813,8 +6004,11 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   }
 
   /**
-   * Screen point for the empty table slot, or null when a scroll is open or the view is not
-   * the table.
+   * Screen point for the empty table slot.
+   *
+   * Takes no parameters. Returns the stage pixel, or null when a scroll is
+   * open, the view is not the table, or the slot is behind the camera. Does
+   * not move the camera.
    */
   function emptyAnchor(): { left: number; top: number } | null {
     if (view !== "table" || openScroll) {
@@ -5827,7 +6021,13 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   }
 
   /**
-   * Screen rectangle of the open sheet when it is on the table in the table view.
+   * Screen rectangle of the open sheet when it is on the table in the table
+   * view.
+   *
+   * Takes no parameters. Returns the rectangle, or null when no sheet is
+   * open, the view is not the table, or the projected sheet is too small.
+   * Caps the rectangle so the page UI stays on the canvas. Does not move the
+   * sheet.
    */
   function scrollRect(): HallRect | null {
     if (!openScroll || openScroll.place !== "table" || view !== "table") {
@@ -5883,7 +6083,13 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
   }
 
   /**
-   * Rebuilds the shelf rolls from these rows, keeping any scroll that is not on the shelf.
+   * Rebuilds the shelf rolls from these rows, keeping any scroll that is not
+   * on the shelf.
+   *
+   * `rows` are the drafts to show. Returns nothing. Removes shelf rolls from
+   * the scene, reuses a kept scroll when the id matches, restores cubby and
+   * seat from a remembered roll, then lays the shelf out and refreshes the
+   * blank and the pickables.
    */
   function setScrolls(rows: HallScroll[]): void {
     const remembered = new Map(scrolls.map((scroll) => [scroll.id, scroll]));
@@ -5928,6 +6134,11 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
 
   /**
    * Removes the open scroll from the scene and from the list.
+   *
+   * Takes no parameters. Returns nothing. With no open scroll, syncs the
+   * blank and the pickables. Otherwise clears the open, seated, sealed, and
+   * waiting flags, drops the roll from the list and the scene, and lays the
+   * shelf out again.
    */
   function removeOpen(): void {
     if (!openScroll) {
@@ -5963,6 +6174,7 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
 
   canvas.addEventListener("pointermove", (event) => {
     if (pickingCubby) {
+      // While a cubby is being chosen, hover only paints the pads.
       const hit = pick(event);
       const foundKind = findKind(hit?.object ?? null);
       paintCubbyHover(foundKind.kind === "cubby" ? foundKind.index : -1);
@@ -5971,6 +6183,7 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
     }
 
     if (scripted) {
+      // A scripted walk ignores hover, so a click cannot start a second move.
       hoverId = "";
       setHoverTarget(null);
       canvas.style.cursor = "default";
@@ -5997,11 +6210,12 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
     }
 
     hoverId = "";
-    const walkKind = foundKind.kind === "shelf" || foundKind.kind === "table" || foundKind.kind === "window" || foundKind.kind === "door" || foundKind.kind === "scroll";
-    const stanceWalk = view === "start" || view === "shelf" || view === "window";
+    const walks = insideWalks(view);
     const onTable = view === "table" && !tableIgnores(foundKind.kind);
     const actionable = (view === "gate" && foundKind.kind === "door" && gateOpen)
-      || (stanceWalk && walkKind && foundKind.kind !== "bedroom")
+      || (walks.shelf && (foundKind.kind === "shelf" || foundKind.kind === "scroll"))
+      || (walks.table && foundKind.kind === "table")
+      || (walks.patio && foundKind.kind === "window")
       || onTable;
     canvas.style.cursor = actionable ? "pointer" : "default";
     setHoverTarget(actionable ? hit?.object ?? null : null);
@@ -6022,6 +6236,19 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
     act(foundKind.kind, foundKind.id, foundKind.index, hit);
   });
 
+  /**
+   * Records where the visitor stands, so the porch stop can be read from the
+   * page.
+   *
+   * Takes no parameters. Returns nothing. Writes the stance x, z, and yaw
+   * onto the document body.
+   */
+  function markFeet(): void {
+    document.body.dataset.feetX = stance.position.x.toFixed(2);
+    document.body.dataset.feetZ = stance.position.z.toFixed(2);
+    document.body.dataset.yaw = stance.rotation.y.toFixed(3);
+  }
+
   perchRaven();
   refreshPickables();
   neck.rotation.x = -pitch; // pitch > 0 looks down (see the render loop)
@@ -6034,6 +6261,7 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
     const time = now / 1000;
     if (job?.kind === "walk" && !reducedMotion()) {
       const next = phase + dt * 9;
+      // One footstep each half gait cycle, so the desk can play the step.
       if (Math.floor(next / Math.PI) > Math.floor(phase / Math.PI)) {
         hooks.onStep();
       }
@@ -6079,7 +6307,7 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
     }
 
     // Flame flicker only. Not a heading.
-    fireLight.intensity = FIRE_INTENSITY - 3 + Math.sin(time * 9) * 4;
+    fireLight.intensity = CABIN_FIRE_INTENSITY - 3 + Math.sin(time * 9) * 4;
     fireSpill.intensity = FIRE_SPILL + Math.sin(time * 9 + 0.6) * 0.8;
     fitVignette();
     emberMat.color.setScalar(0.8 + Math.sin(time * 3.1) * 0.12 + Math.sin(time * 7.7) * 0.08);
@@ -6211,17 +6439,25 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
       }
     }
 
-    const openStep = reducedMotion() ? 1 : Math.min(1, dt / 0.55);
-    if (windowOpen < windowGoal) {
-      windowOpen = Math.min(windowGoal, windowOpen + openStep);
-    } else if (windowOpen > windowGoal) {
-      windowOpen = Math.max(windowGoal, windowOpen - openStep);
+    // The clock runs straight. The leaves ease, the same way the front door does, so the swing does not jerk.
+    const openStep = reducedMotion()
+      ? Math.abs(windowGoal - windowRaw)
+      : Math.min(Math.abs(windowGoal - windowRaw), dt / 0.55);
+    if (windowRaw < windowGoal) {
+      windowRaw += openStep;
+    } else if (windowRaw > windowGoal) {
+      windowRaw -= openStep;
     }
+    windowOpen = reducedMotion() ? windowRaw : smoothstep(windowRaw);
 
     // Hinge yaw opens each sash outward, toward +x. It is not the eye heading.
-    const glassYaw = glassLeafYaw(windowOpen);
-    hingeL.rotation.y = glassYaw.left;
-    hingeR.rotation.y = glassYaw.right;
+    // A placed copy uses the same swing.
+    setGlassOpen(windowRoot, windowOpen);
+    scene.getObjectByName("saved-yard")?.traverse((node) => {
+      if (node.userData.glassDoor === true) {
+        setGlassOpen(node, windowOpen);
+      }
+    });
     const doorStep = reducedMotion() ? 1 : Math.min(Math.abs(frontDoorGoal - frontDoorRaw), dt / 0.95);
     if (frontDoorRaw < frontDoorGoal) {
       frontDoorRaw += doorStep;
@@ -6236,9 +6472,6 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
     }
     // The panes fade out as the sashes swing open, so an open sash does not lay a pale translucent
     // band across the window view. From inside the recess the open leaf cannot be edge-on.
-    glass.opacity = GLASS_OPACITY * (1 - windowOpen);
-    glassReflect.opacity = GLASS_REFLECT * (1 - windowOpen);
-    frostMat.opacity = WINDOW_FROST * (1 - windowOpen);
 
     const swimming = now < drunkUntil && !reducedMotion();
     stage.classList.toggle("is-hazy", swimming);
@@ -6264,8 +6497,19 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
       }
     }
     updateTip();
+    markFeet();
     hooks.onFrame();
     tickSavedWater(reducedMotion() ? 0 : time);
+    tickSavedGlow(time, reducedMotion());
+    // The patio looks down the valley, and the start screen looks at the door.
+    // One moon cannot sit in both of those views, so the patio view moves it.
+    if (shot === "window" && stance.position.x > ROOM.east - 0.2) {
+      showPatioMoon(scene);
+    } else if (placedDoor) {
+      aimNightMoon(scene, placedDoor);
+    } else {
+      showBuiltMoon(scene);
+    }
     renderer.render(scene, camera);
   });
 
@@ -6370,6 +6614,132 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
     }
   }, 120);
 
+  /**
+   * Walks to the place a guide step describes.
+   *
+   * `place` is the guide stop. Returns a promise that settles when the walk
+   * ends or a newer step replaces it. A newer step replaces this walk. The
+   * door arrival is left to finish first. The table lens looks down and the
+   * shelf lens pulls back, so those framings wait until the feet arrive.
+   * Comes in from the porch through the glass, or through the front-door
+   * entry when the visitor is still outside.
+   */
+  async function showGuide(place: GuidePlace): Promise<void> {
+    const ticket = ++guideTicket;
+    while (scripted && guideMoveId === 0 && ticket === guideTicket) {
+      await wait(40);
+    }
+    if (ticket !== guideTicket) {
+      return;
+    }
+
+    const token = ++moveToken;
+    const mine = ++guideMoveId;
+    scripted = true;
+    try {
+      stopCrickets();
+      await yardReady;
+      if (token !== moveToken) {
+        return;
+      }
+
+      const frontOutside = stance.position.z > ROOM.front + 0.2;
+      const sideOutside = stance.position.x > ROOM.east - 0.2;
+      if (!outsideShell && sideOutside && !frontOutside) {
+        // Back from the patio walks in through the glass doors. The guide does
+        // that same return, and does not use the front-door entry.
+        shot = "stand";
+        gazePitch = null;
+        const exit = patioWalk();
+        if (!(await waitForGlassOpen(token))) {
+          return;
+        }
+        await beginWalk(exit.via.x, exit.via.z, restPoint.x, restPoint.z);
+        if (token !== moveToken) {
+          return;
+        }
+        windowGoal = 0;
+        setView("start");
+        await beginWalk(restPoint.x, restPoint.z, standLook.x, standLook.z);
+        if (token !== moveToken) {
+          return;
+        }
+      } else if (!outsideShell && frontOutside) {
+        if (!(await playDoorEntry(token))) {
+          return;
+        }
+      } else if (outsideShell && placedDoor) {
+        if (!(await playPlacedEntry(token))) {
+          return;
+        }
+      } else if (!(await enterHallIfNeeded(token))) {
+        return;
+      }
+      if (token !== moveToken) {
+        return;
+      }
+
+      windowGoal = 0;
+      gazePitch = null;
+      const walk = guideWalk(place);
+      setView(walk.view);
+      // The destination view can show during the walk. Its lens waits.
+      if (walk.view === "shelf" || walk.view === "table") {
+        shot = "stand";
+      }
+      const stand = walk.frame === "desk" ? deskPoint(walk.stand.x, 0, walk.stand.z) : walk.stand;
+      const look = walk.frame === "desk" ? deskPoint(walk.look.x, 0, walk.look.z) : walk.look;
+      await beginWalk(stand.x, stand.z, look.x, look.z);
+      if (token !== moveToken) {
+        return;
+      }
+
+      if (walk.view === "shelf") {
+        shot = "shelf";
+      } else if (walk.view === "table") {
+        shot = "table";
+      }
+    } finally {
+      if (guideMoveId === mine) {
+        guideMoveId = 0;
+      }
+      if (token === moveToken) {
+        scripted = false;
+      }
+    }
+  }
+
+  /**
+   * Stops the guide walk so the room can be clicked again.
+   *
+   * Takes no parameters. Returns nothing. Bumps the guide ticket. When no
+   * guide walk is running, leaves the hall as it is. Otherwise cancels the
+   * move, clears the covering light, shuts the front door goal, and resolves
+   * a walk that is still in progress.
+   */
+  function cancelGuide(): void {
+    guideTicket += 1;
+    if (guideMoveId === 0) {
+      return;
+    }
+
+    // A newer token cancels the walk, the fade, and any wait still in flight.
+    moveToken += 1;
+    guideMoveId = 0;
+    scripted = false;
+    entryFade += 1;
+    const cover = entryLight();
+    if (cover) {
+      cover.style.opacity = "0";
+    }
+    frontDoorGoal = 0;
+    if (job?.kind === "walk") {
+      const previous = job;
+      job = null;
+      previous.resolve();
+    }
+  }
+
   return {
     setScrolls,
     carry,
@@ -6381,6 +6751,10 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
     shelfHasRoom,
     /**
      * Sets the title on the open scroll.
+     *
+     * `title` is the new title. Returns nothing. Does nothing when no scroll
+     * is open. Otherwise stores the title on that scroll. Does not repaint
+     * the shelf tip until the next hover.
      */
     renameOpen(title: string) {
       if (openScroll) {
@@ -6389,18 +6763,27 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
     },
     /**
      * True while the visitor is picking a cubby.
+     *
+     * Takes no parameters. Returns whether a cubby choice is open. Does not
+     * change the choice.
      */
     choosingShelf() {
       return pickingCubby;
     },
     /**
      * Cancels the cubby pick, if one is waiting.
+     *
+     * Takes no parameters. Returns nothing. Calls the cancel handler when a
+     * choice is waiting. Does nothing otherwise.
      */
     cancelShelve() {
       cancelChoice?.();
     },
     /**
      * True when the open scroll is rolled and sealed.
+     *
+     * Takes no parameters. Returns the sealed-rest flag. Does not change the
+     * scroll.
      */
     sealed() {
       return sealedRest;
@@ -6419,6 +6802,9 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
     drink,
     /**
      * True until the current drink wears off.
+     *
+     * Takes no parameters. Returns whether the drink clock is still running.
+     * Does not move the mug.
      */
     drinking() {
       return performance.now() < drunkUntil;
@@ -6428,13 +6814,36 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
     setWriting,
     /**
      * The current hall view.
+     *
+     * Takes no parameters. Returns the view. Does not change the stance.
      */
     view() {
       return view;
     },
     /**
-     * Listener position, facing, and how far the mix is outdoors, at the front, and on the
-     * porch.
+     * True while a scripted walk or carry is in progress.
+     *
+     * Takes no parameters. Returns the scripted flag. Does not cancel the
+     * move.
+     */
+    busy() {
+      return scripted;
+    },
+    /**
+     * The id of the scroll lying open on the table, or empty when none is.
+     *
+     * Takes no parameters. Returns that id, or an empty string. Does not
+     * change the scroll.
+     */
+    openId() {
+      return openScroll && openScroll.place === "table" ? openScroll.id : "";
+    },
+    /**
+     * Listener position, facing, and how far the mix is outdoors, at the
+     * front, and on the porch.
+     *
+     * Takes no parameters. Returns the ear pose and mix. The height includes
+     * the neck. Does not move the stance.
      */
     ear() {
       const yaw = stance.rotation.y;
@@ -6455,10 +6864,15 @@ const SHELF_CANDLE_LIGHT = 3.2; // the shelf-top candle's light on the shelf fac
     },
     /**
      * True when a scroll is open on the table.
+     *
+     * Takes no parameters. Returns whether an open scroll is on the table.
+     * Does not change the scroll.
      */
     hasScroll() {
       return openScroll !== null && openScroll.place === "table";
     },
+    showGuide,
+    cancelGuide,
     goStart,
     removeOpen,
   };

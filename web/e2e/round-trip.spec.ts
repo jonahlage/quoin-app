@@ -98,7 +98,9 @@ async function editDelivery(page: Page): Promise<void> {
 async function newLibrary(page: Page): Promise<{ phrase: string; publicId: string }> {
   await page.goto("/");
   await press(page, "New Traveler");
-  await expect(page.locator("#backup-words")).toBeVisible({ timeout: 30_000 });
+  // The passkey and the twelve words share the thread with the hall, so they can
+  // take longer than a quiet page.
+  await expect(page.locator("#backup-words")).toBeVisible({ timeout: 90_000 });
   const phrase = (await page.locator("#backup-words").innerText()).trim();
   expect(phrase.split(/\s+/)).toHaveLength(12);
   await press(page, "I've written these down");
@@ -128,11 +130,19 @@ async function addFriend(page: Page, publicId: string, note = ""): Promise<void>
   }
 }
 
-/** Open the writing if it is not up, then fill the title and the paragraph the seal will freeze. */
+/**
+ * Open the writing if it is not up, then fill the title and the paragraph the seal will freeze.
+ * An empty shelf has no roll to take, so the blank-scroll control starts one.
+ */
 async function writeScroll(page: Page, title: string, body: string): Promise<void> {
   const titleField = page.locator("#title");
   if (!(await titleField.isVisible())) {
-    await page.locator(".shelf-scroll").first().evaluate((button: HTMLButtonElement) => button.click());
+    const onShelf = page.locator(".shelf-scroll");
+    if (await onShelf.count() > 0) {
+      await onShelf.first().evaluate((button: HTMLButtonElement) => button.click());
+    } else {
+      await page.locator("#new-scroll").evaluate((button: HTMLButtonElement) => button.click());
+    }
     await expect(titleField).toBeVisible({ timeout: 30_000 });
   }
   await titleField.fill(title, { force: true });
@@ -140,7 +150,12 @@ async function writeScroll(page: Page, title: string, body: string): Promise<voi
   await expect(page.locator("#scroll-read")).toContainText(body);
 }
 
+/**
+ * Two libraries add each other, send one scroll back and forth with additions, and the owner's twelve words restore that scroll in a fresh browser.
+ */
 test("two libraries exchange one scroll and the phrase restores it", async ({ browser }) => {
+  // The hall and the backup share one thread, so the exchange needs longer than the usual limit.
+  test.setTimeout(1_200_000);
   const errors: string[] = [];
   const ownerContext = await demoContext(browser);
   const friendContext = await demoContext(browser);

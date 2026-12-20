@@ -9,6 +9,12 @@ namespace Quoin;
 /// secret handed back once; the proof row stores only its hash, along with when
 /// the link expires and when the edition was sealed.
 /// </summary>
+/// <param name="EditionId">The new edition id.</param>
+/// <param name="ProofId">The new proof id.</param>
+/// <param name="ContentHash">The hash stored with the snapshot.</param>
+/// <param name="Token">The raw share token. Returned once and never stored.</param>
+/// <param name="ExpiresAt">When the proof stops being live.</param>
+/// <param name="SealedAt">When the edition was sealed.</param>
 public sealed record SealedLink(
     string EditionId,
     string ProofId,
@@ -21,6 +27,14 @@ public sealed record SealedLink(
 /// One mark stored on a sealed edition: the block and range it sits on, its
 /// kind, and the cipher envelope kept in the body. Label may be left unset.
 /// </summary>
+/// <param name="Id">The mark id.</param>
+/// <param name="BlockId">The block the mark sits on. Sealed marks use the name sealed.</param>
+/// <param name="RangeStart">The first character of the range.</param>
+/// <param name="RangeEnd">The character after the range.</param>
+/// <param name="Kind">The mark kind.</param>
+/// <param name="Body">The cipher envelope stored as the mark body.</param>
+/// <param name="Label">An optional label.</param>
+/// <param name="CreatedAt">When the mark was stored.</param>
 public sealed record MarkRow(
     string Id,
     string BlockId,
@@ -35,12 +49,20 @@ public sealed record MarkRow(
 /// The owner's wrapped copy of the share link, together with the marks stored
 /// on that edition.
 /// </summary>
+/// <param name="LinkWrap">The stored wrap JSON, or an empty string on an older row.</param>
+/// <param name="Marks">Marks on the edition, oldest first.</param>
 public sealed record OwnerMarks(string LinkWrap, IReadOnlyList<MarkRow> Marks);
 
 /// <summary>
 /// A sealed edition whose proof is still live. It carries the document snapshot,
 /// the content hash, the seal time, and the marks collected so far.
 /// </summary>
+/// <param name="EditionId">The edition id.</param>
+/// <param name="ProofId">The live proof id.</param>
+/// <param name="ContentHash">The hash of the frozen document.</param>
+/// <param name="DocumentJson">The frozen cipher envelope.</param>
+/// <param name="SealedAt">When the edition was sealed.</param>
+/// <param name="Marks">Marks collected so far, oldest first.</param>
 public sealed record LiveEdition(
     string EditionId,
     string ProofId,
@@ -63,6 +85,8 @@ public sealed class EditionStore
     /// must stay outside wwwroot. The directory is created with foreign keys
     /// enabled, and the schema is ensured before the store is used.
     /// </summary>
+    /// <param name="databasePath">Where the SQLite file lives.</param>
+    /// <exception cref="InvalidOperationException">Thrown when the resolved path sits under wwwroot.</exception>
     public EditionStore(string databasePath)
     {
         var fullPath = Path.GetFullPath(databasePath);
@@ -90,6 +114,7 @@ public sealed class EditionStore
         Ensure();
     }
 
+    /// <summary>Absolute path of the SQLite file this store opened.</summary>
     public string DatabasePath { get; }
 
     /// <summary>
@@ -97,6 +122,15 @@ public sealed class EditionStore
     /// token is returned on the link and only its hash is stored. The proof
     /// expires <paramref name="days"/> after the seal time.
     /// </summary>
+    /// <param name="draftId">The draft this edition was sealed from.</param>
+    /// <param name="ownerKeyHash">The desk hash that owns the edition.</param>
+    /// <param name="envelopeJson">The sealed-link cipher envelope.</param>
+    /// <param name="contentHash">The hash stored with the snapshot.</param>
+    /// <param name="linkWrap">The owner's wrap of the link key.</param>
+    /// <param name="pageCount">The booklet size.</param>
+    /// <param name="thicknessMm">Paper thickness in millimetres.</param>
+    /// <param name="days">How many days the proof stays live.</param>
+    /// <returns>The new ids, hash, expiry, and the raw token.</returns>
     public SealedLink Insert(
         string draftId,
         string ownerKeyHash,
@@ -150,6 +184,7 @@ public sealed class EditionStore
                 """;
             proof.Parameters.Add("$id", SqliteType.Text).Value = proofId;
             proof.Parameters.Add("$edition", SqliteType.Text).Value = editionId;
+            // Only the hash is stored. The raw token leaves on the returned link.
             proof.Parameters.Add("$hash", SqliteType.Text).Value = DeskKey.Hash(token);
             proof.Parameters.Add("$expires", SqliteType.Text).Value = expiresAt;
             proof.Parameters.Add("$created", SqliteType.Text).Value = sealedAt;
@@ -164,6 +199,8 @@ public sealed class EditionStore
     /// Loads the edition for a live proof with this token hash, including its marks.
     /// Returns null when the proof is missing, revoked, or past its expiry.
     /// </summary>
+    /// <param name="tokenHash">SHA-256 of the share token. The raw token is not passed here.</param>
+    /// <returns>The live edition, or null when the proof cannot be opened.</returns>
     public LiveEdition? FindLive(string tokenHash)
     {
         using var connection = Open();
@@ -180,6 +217,9 @@ public sealed class EditionStore
     /// to <paramref name="ownerKeyHash"/>. Returns null when the edition is missing
     /// or the owner hash does not match.
     /// </summary>
+    /// <param name="editionId">The edition id.</param>
+    /// <param name="ownerKeyHash">The desk hash that must own the edition.</param>
+    /// <returns>The wrap and marks, or null when the edition is not this desk's.</returns>
     public OwnerMarks? MarksForOwner(string editionId, string ownerKeyHash)
     {
         using var connection = Open();
@@ -205,6 +245,9 @@ public sealed class EditionStore
     /// still counts as success and keeps its original timestamp. Returns false
     /// when the proof is missing or belongs to someone else.
     /// </summary>
+    /// <param name="proofId">The proof id.</param>
+    /// <param name="ownerKeyHash">The desk hash that must own the edition.</param>
+    /// <returns>True when the proof is this desk's, whether or not it was already revoked.</returns>
     public bool Revoke(string proofId, string ownerKeyHash)
     {
         var now = Format(DateTime.UtcNow);
@@ -255,6 +298,9 @@ public sealed class EditionStore
     /// range 0 to 0, and the cipher envelope as its body. Returns null when the
     /// token hash does not name a live proof.
     /// </summary>
+    /// <param name="tokenHash">SHA-256 of the share token.</param>
+    /// <param name="envelopeJson">The canonical mark envelope.</param>
+    /// <returns>The stored mark, or null when the proof is not live.</returns>
     public MarkRow? AddMark(string tokenHash, string envelopeJson)
     {
         using var connection = Open();
@@ -307,6 +353,15 @@ public sealed class EditionStore
     /// copies out the proof id and the edition fields. FindLive and AddMark both
     /// use this, the latter inside its write transaction.
     /// </summary>
+    /// <param name="connection">The open connection.</param>
+    /// <param name="transaction">The write transaction, or null for a read.</param>
+    /// <param name="tokenHash">SHA-256 of the share token.</param>
+    /// <param name="editionId">The edition id on success.</param>
+    /// <param name="proofId">The proof id on success.</param>
+    /// <param name="contentHash">The stored content hash on success.</param>
+    /// <param name="document">The frozen envelope on success.</param>
+    /// <param name="sealedAt">The seal time on success.</param>
+    /// <returns>True when the proof is live. Missing, revoked, and expired proofs all return false.</returns>
     private static bool TryReadLive(
         SqliteConnection connection,
         SqliteTransaction? transaction,
@@ -341,6 +396,7 @@ public sealed class EditionStore
         var revoked = !reader.IsDBNull(2);
         if (!IsLive(reader.GetString(1), revoked))
         {
+            // Expired and revoked proofs look the same as an unknown token to the caller.
             return false;
         }
 
@@ -355,6 +411,10 @@ public sealed class EditionStore
     /// <summary>
     /// Reads every mark on an edition, oldest first, with the id as a tiebreak.
     /// </summary>
+    /// <param name="connection">The open connection.</param>
+    /// <param name="transaction">The surrounding transaction, or null.</param>
+    /// <param name="editionId">The edition whose marks are read.</param>
+    /// <returns>The marks in stored order.</returns>
     private static List<MarkRow> ReadMarks(SqliteConnection connection, SqliteTransaction? transaction, string editionId)
     {
         using var command = connection.CreateCommand();
@@ -388,6 +448,9 @@ public sealed class EditionStore
     /// True when the proof is unrevoked and <paramref name="expiresAt"/> is a UTC
     /// timestamp of the form yyyy-MM-ddTHH:mm:ssZ that is still strictly after now.
     /// </summary>
+    /// <param name="expiresAt">The stored expiry text.</param>
+    /// <param name="revoked">True when revoked_at is set.</param>
+    /// <returns>True only when the proof can still be opened.</returns>
     private static bool IsLive(string expiresAt, bool revoked)
     {
         if (revoked)
@@ -412,6 +475,8 @@ public sealed class EditionStore
     /// Writes <paramref name="utc"/> in universal time as yyyy-MM-ddTHH:mm:ssZ.
     /// That is the form stored on edition and proof rows and parsed by <see cref="IsLive"/>.
     /// </summary>
+    /// <param name="utc">The time to format.</param>
+    /// <returns>The stored timestamp text.</returns>
     private static string Format(DateTime utc)
     {
         return utc.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
@@ -420,6 +485,7 @@ public sealed class EditionStore
     /// <summary>
     /// A new primary key: 16 random bytes rendered as 32 lowercase hex characters.
     /// </summary>
+    /// <returns>The new id.</returns>
     private static string NewId()
     {
         return Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
@@ -529,6 +595,10 @@ public sealed class EditionStore
     /// <paramref name="name"/>. <paramref name="definition"/> is the SQL fragment
     /// passed to ALTER TABLE, and an existing column is left alone.
     /// </summary>
+    /// <param name="connection">The open connection.</param>
+    /// <param name="table">The table name. Callers pass a fixed name.</param>
+    /// <param name="name">The column to look for.</param>
+    /// <param name="definition">The ADD COLUMN fragment, including the column name.</param>
     private static void EnsureColumn(SqliteConnection connection, string table, string name, string definition)
     {
         using var check = connection.CreateCommand();
@@ -547,6 +617,7 @@ public sealed class EditionStore
     /// <summary>
     /// Opens a connection and enables foreign keys for this session.
     /// </summary>
+    /// <returns>An open connection the caller must dispose.</returns>
     private SqliteConnection Open()
     {
         var connection = new SqliteConnection(_connectionString);

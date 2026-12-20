@@ -7,6 +7,9 @@ namespace Quoin;
 /// <summary>
 /// One draft row. The title column is kept for older databases and stays empty; the writing lives in the envelope.
 /// </summary>
+/// <param name="Id">32 lowercase hex characters.</param>
+/// <param name="Title">Always empty on new rows. Older databases may still have a title here.</param>
+/// <param name="DocumentJson">The cipher envelope stored in the document column.</param>
 public sealed record DraftRow(string Id, string Title, string DocumentJson);
 
 /// <summary>
@@ -14,6 +17,7 @@ public sealed record DraftRow(string Id, string Title, string DocumentJson);
 /// </summary>
 public sealed class DraftStore
 {
+    /// <summary>The empty document JSON, kept for callers that still name it on the store.</summary>
     public const string EmptyDocument = DocumentJson.Empty;
 
     private readonly string _connectionString;
@@ -21,6 +25,8 @@ public sealed class DraftStore
     /// <summary>
     /// Open or create the database at <paramref name="databasePath"/>. The file must stay outside wwwroot, and the schema is created before the store is used.
     /// </summary>
+    /// <param name="databasePath">Where the SQLite file lives. Relative paths are resolved against the current directory.</param>
+    /// <exception cref="InvalidOperationException">Thrown when the resolved path sits under wwwroot, where a static file host could serve it.</exception>
     public DraftStore(string databasePath)
     {
         var fullPath = Path.GetFullPath(databasePath);
@@ -48,11 +54,15 @@ public sealed class DraftStore
         Ensure();
     }
 
+    /// <summary>Absolute path of the SQLite file this store opened. Other stores share this path.</summary>
     public string DatabasePath { get; }
 
     /// <summary>
     /// Insert a draft for this desk and return its new id. The title column stays empty because the writing, including its title, is inside the envelope.
     /// </summary>
+    /// <param name="ownerKeyHash">SHA-256 of the desk cookie, as lowercase hex.</param>
+    /// <param name="envelopeJson">The canonical draft envelope. The server does not decrypt it.</param>
+    /// <returns>The new row, with an empty title.</returns>
     public DraftRow Insert(string ownerKeyHash, string envelopeJson)
     {
         var now = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
@@ -77,6 +87,9 @@ public sealed class DraftStore
     /// <summary>
     /// Load one draft when the id and the desk hash both match. A wrong desk looks the same as a missing draft.
     /// </summary>
+    /// <param name="id">The draft id.</param>
+    /// <param name="ownerKeyHash">The desk hash that must own the row.</param>
+    /// <returns>The row, or null when no row matches both the id and the desk.</returns>
     public DraftRow? Find(string id, string ownerKeyHash)
     {
         using var connection = Open();
@@ -100,6 +113,8 @@ public sealed class DraftStore
     /// <summary>
     /// Drafts on this desk, newest update first. Passkey rotation lists by created time instead, so a sign-in does not reshuffle the shelf.
     /// </summary>
+    /// <param name="ownerKeyHash">The desk hash whose drafts are listed.</param>
+    /// <returns>Ids and envelopes for that desk only.</returns>
     public IReadOnlyList<DeskDraft> List(string ownerKeyHash)
     {
         using var connection = Open();
@@ -124,6 +139,9 @@ public sealed class DraftStore
     /// <summary>
     /// Delete one draft owned by this desk. A sealed edition that pointed at it keeps its snapshot; the foreign key only clears the draft id.
     /// </summary>
+    /// <param name="id">The draft id.</param>
+    /// <param name="ownerKeyHash">The desk hash that must own the row.</param>
+    /// <returns>True when exactly one row was deleted.</returns>
     public bool Delete(string id, string ownerKeyHash)
     {
         using var connection = Open();
@@ -140,6 +158,10 @@ public sealed class DraftStore
     /// <summary>
     /// Replace the envelope and bump updated_at when the draft belongs to this desk. Returns null when it does not.
     /// </summary>
+    /// <param name="id">The draft id.</param>
+    /// <param name="ownerKeyHash">The desk hash that must own the row.</param>
+    /// <param name="envelopeJson">The new canonical envelope.</param>
+    /// <returns>The updated row, or null when the id and desk do not match.</returns>
     public DraftRow? Update(string id, string ownerKeyHash, string envelopeJson)
     {
         var now = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
@@ -216,6 +238,7 @@ public sealed class DraftStore
     /// <summary>
     /// Open a connection and turn foreign keys on for this session. SQLite does not keep that pragma across connections.
     /// </summary>
+    /// <returns>An open connection the caller must dispose.</returns>
     private SqliteConnection Open()
     {
         var connection = new SqliteConnection(_connectionString);

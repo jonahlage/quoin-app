@@ -7,16 +7,26 @@ namespace Quoin;
 /// <summary>
 /// A draft handed back after sign-in: its id and the envelope the shelf needs to draw it.
 /// </summary>
+/// <param name="Id">The draft id.</param>
+/// <param name="Envelope">The cipher envelope stored for that draft.</param>
 public sealed record DeskDraft(string Id, string Envelope);
 
 /// <summary>
 /// A successful sign-in. The owner key and session token are new secrets for the browser. The drafts are the shelf, oldest first.
 /// </summary>
+/// <param name="OwnerKey">The new desk cookie. Only its hash is stored.</param>
+/// <param name="SessionToken">The new session cookie. Only its hash is stored.</param>
+/// <param name="Drafts">Drafts now owned by the new desk hash, oldest created first.</param>
 public sealed record DeskRotation(string OwnerKey, string SessionToken, IReadOnlyList<DeskDraft> Drafts);
 
 /// <summary>
 /// A stored passkey: the credential id, the public key, the sign counter, and the desk hash it currently unlocks.
 /// </summary>
+/// <param name="Id">The row id.</param>
+/// <param name="CredentialId">The authenticator credential id.</param>
+/// <param name="PublicKey">The credential public key.</param>
+/// <param name="SignCount">The last accepted sign counter.</param>
+/// <param name="OwnerKeyHash">The desk hash this credential currently unlocks.</param>
 public sealed record StoredCredential(string Id, byte[] CredentialId, byte[] PublicKey, long SignCount, string OwnerKeyHash);
 
 /// <summary>
@@ -24,6 +34,7 @@ public sealed record StoredCredential(string Id, byte[] CredentialId, byte[] Pub
 /// </summary>
 public sealed class CredentialStore
 {
+    /// <summary>Cookie name that carries the session token after a passkey sign-in.</summary>
     public const string SessionCookieName = "quoin_session";
 
     private readonly string _connectionString;
@@ -31,6 +42,8 @@ public sealed class CredentialStore
     /// <summary>
     /// Open or create the database at <paramref name="databasePath"/>. The file must stay outside wwwroot.
     /// </summary>
+    /// <param name="databasePath">Where the SQLite file lives.</param>
+    /// <exception cref="InvalidOperationException">Thrown when the resolved path sits under wwwroot.</exception>
     public CredentialStore(string databasePath)
     {
         var fullPath = Path.GetFullPath(databasePath);
@@ -58,11 +71,14 @@ public sealed class CredentialStore
         Ensure();
     }
 
+    /// <summary>Absolute path of the SQLite file this store opened.</summary>
     public string DatabasePath { get; }
 
     /// <summary>
     /// Cookie flags for the session token. It lasts 14 days, is HttpOnly, and sets Secure only when the request is HTTPS.
     /// </summary>
+    /// <param name="request">The current request. HTTPS decides the Secure flag.</param>
+    /// <returns>Cookie options used both when the session is issued and when it is expired.</returns>
     public static CookieOptions SessionCookieOptions(HttpRequest request)
     {
         return new CookieOptions
@@ -79,6 +95,8 @@ public sealed class CredentialStore
     /// <summary>
     /// True when this desk already has a passkey. A second attach is refused so one credential stays one desk.
     /// </summary>
+    /// <param name="ownerKeyHash">The desk hash to look up.</param>
+    /// <returns>True when a credential row already names this desk.</returns>
     public bool HasOwner(string ownerKeyHash)
     {
         using var connection = Open();
@@ -96,6 +114,8 @@ public sealed class CredentialStore
     /// <summary>
     /// True when this credential id is already stored. Registration uses it to refuse a key the server has seen.
     /// </summary>
+    /// <param name="credentialId">The authenticator credential id.</param>
+    /// <returns>True when a row already has that id.</returns>
     public bool CredentialIdExists(byte[] credentialId)
     {
         return Find(credentialId) is not null;
@@ -104,6 +124,8 @@ public sealed class CredentialStore
     /// <summary>
     /// Load the passkey row for this credential id, or null when it was never attached.
     /// </summary>
+    /// <param name="credentialId">The authenticator credential id.</param>
+    /// <returns>The stored credential, or null when it is unknown.</returns>
     public StoredCredential? Find(byte[] credentialId)
     {
         using var connection = Open();
@@ -131,6 +153,11 @@ public sealed class CredentialStore
     /// <summary>
     /// Store a new passkey for a desk that does not have one. A duplicate credential id or owner hash fails the insert and returns false.
     /// </summary>
+    /// <param name="ownerKeyHash">The desk hash that will own the credential. Must be 64 characters.</param>
+    /// <param name="credentialId">The authenticator credential id. Must be non-empty.</param>
+    /// <param name="publicKey">The credential public key. Must be non-empty.</param>
+    /// <param name="signCount">The authenticator's sign counter. Must not be negative.</param>
+    /// <returns>True when the row was inserted. False when the inputs are rejected or a unique constraint fails.</returns>
     public bool Attach(string ownerKeyHash, byte[] credentialId, byte[] publicKey, long signCount)
     {
         if (ownerKeyHash.Length != 64 || credentialId.Length == 0 || publicKey.Length == 0 || signCount < 0)
@@ -162,6 +189,7 @@ public sealed class CredentialStore
         }
         catch (SqliteException)
         {
+            // Unique credential id or owner hash: the desk already has a passkey, or this key is already stored.
             return false;
         }
     }
@@ -171,6 +199,9 @@ public sealed class CredentialStore
     /// Windows Hello does this even after another browser stored a higher count.
     /// Any other step that does not increase is rejected.
     /// </summary>
+    /// <param name="stored">The counter currently on the row.</param>
+    /// <param name="next">The counter the authenticator just reported.</param>
+    /// <returns>True when the new count may be accepted.</returns>
     public static bool CounterAccepted(long stored, long next)
     {
         if (next < 0 || stored < 0)
@@ -180,6 +211,7 @@ public sealed class CredentialStore
 
         if (next == 0)
         {
+            // Hello reports zero even when an older browser stored a real count. Accept it and keep the stored value.
             return true;
         }
 
@@ -189,6 +221,11 @@ public sealed class CredentialStore
     /// <summary>
     /// Point one table's owner hash at the new desk. Tables that an older database does not have yet are skipped.
     /// </summary>
+    /// <param name="connection">The open connection.</param>
+    /// <param name="transaction">The rotation transaction.</param>
+    /// <param name="table">The table name. Callers pass a fixed name, not client text.</param>
+    /// <param name="newHash">The new desk hash.</param>
+    /// <param name="oldHash">The desk hash being replaced.</param>
     private static void MoveOwner(SqliteConnection connection, SqliteTransaction transaction, string table, string newHash, string oldHash)
     {
         using var exists = connection.CreateCommand();
@@ -212,6 +249,13 @@ public sealed class CredentialStore
     /// Sign-in after the assertion signature has already been checked. Issues a new desk cookie and session, moves every owned row to the new hash, and returns the drafts in created order.
     /// A counter that is not accepted, or a row that changed under the transaction, returns null.
     /// </summary>
+    /// <param name="credentialId">The credential that just asserted.</param>
+    /// <param name="newSignCount">The counter Fido2 accepted for this assertion.</param>
+    /// <returns>The new secrets and drafts, or null when the rotation must not commit.</returns>
+    /// <remarks>
+    /// The old desk cookie stops matching any row. Drafts, editions, identities, backups, friends, and aliases move together.
+    /// The raw new cookie and session token are returned once and never written.
+    /// </remarks>
     public DeskRotation? Rotate(byte[] credentialId, long newSignCount)
     {
         if (credentialId.Length == 0 || newSignCount < 0)
@@ -274,6 +318,7 @@ public sealed class CredentialStore
                 credential.Parameters.Add("$stored", SqliteType.Integer).Value = storedCount;
                 if (credential.ExecuteNonQuery() != 1)
                 {
+                    // Another sign-in changed the row. Do not rotate a second time on a stale read.
                     return null;
                 }
             }
@@ -330,6 +375,7 @@ public sealed class CredentialStore
                     """;
                 session.Parameters.Add("$id", SqliteType.Text).Value = NewId();
                 session.Parameters.Add("$credential", SqliteType.Text).Value = rowId;
+                // Store only the hash. The raw session token goes back to the browser once.
                 session.Parameters.Add("$hash", SqliteType.Text).Value = DeskKey.Hash(sessionToken);
                 session.Parameters.Add("$expires", SqliteType.Text).Value = expires;
                 session.Parameters.Add("$created", SqliteType.Text).Value = now;
@@ -400,6 +446,7 @@ public sealed class CredentialStore
     /// <summary>
     /// Open a connection and turn foreign keys on for this session.
     /// </summary>
+    /// <returns>An open connection the caller must dispose.</returns>
     private SqliteConnection Open()
     {
         var connection = new SqliteConnection(_connectionString);
@@ -413,6 +460,8 @@ public sealed class CredentialStore
     /// <summary>
     /// Write a UTC timestamp as yyyy-MM-ddTHH:mm:ssZ, the form stored on credential and session rows.
     /// </summary>
+    /// <param name="utc">The time to format. Converted to universal time first.</param>
+    /// <returns>The stored timestamp text.</returns>
     private static string Format(DateTime utc)
     {
         return utc.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
@@ -421,6 +470,7 @@ public sealed class CredentialStore
     /// <summary>
     /// A new primary key: 16 random bytes as 32 lowercase hex characters.
     /// </summary>
+    /// <returns>The new id.</returns>
     private static string NewId()
     {
         return Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();

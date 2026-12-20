@@ -54,7 +54,6 @@ import {
   porchSupportZs,
 } from "./hall-frame";
 import wallStoneUrl from "../art/hall/stone-wall/stone-wall-rubble-b23a-tile.png";
-import { makeWallLantern, WALL_LANTERN_H, WALL_LANTERN_W } from "./wall-lantern";
 
 export { PORCH_CENTER, PORCH_RADIUS };
 // High along the valley, so the disc sits in the upper third of the porch view.
@@ -90,6 +89,10 @@ const HORIZON = new Color(0x8eafd4);
 
 /**
  * A nearest-filtered canvas texture for pixel art that tiles.
+ *
+ * `width` and `height` are the canvas size in pixels. `paint` draws the tile
+ * with smoothing off. Returns the texture, nearest-filtered, repeating, and
+ * in sRGB. Throws if the canvas has no 2d context. Creates a canvas.
  */
 function pixelTexture(
   width: number,
@@ -119,6 +122,8 @@ function pixelTexture(
 /**
  * A deterministic value in 0..1 from a number. The same input always returns the same
  * output.
+ *
+ * `n` is the seed. Returns a value in 0..1. Does not keep state.
  */
 function hash(n: number): number {
   const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
@@ -127,6 +132,8 @@ function hash(n: number): number {
 
 /**
  * Z of the lake and river centre at an easting.
+ *
+ * `x` is the easting. Returns the centre z of the water. Does not place a mesh.
  */
 function riverCenter(x: number): number {
   const t = x - (ROOM.east + 4);
@@ -135,6 +142,8 @@ function riverCenter(x: number): number {
 
 /**
  * Water surface height. It sits just above the porch and falls slightly as x goes east.
+ *
+ * `x` is the easting. Returns the water Y. Does not place a mesh.
  */
 function waterY(x: number): number {
   const t = Math.max(0, x - (PORCH_CENTER.x + PORCH_RADIUS));
@@ -144,6 +153,8 @@ function waterY(x: number): number {
 /**
  * Half the water width. A wide lake just off the porch, narrowing into the river that
  * feeds it.
+ *
+ * `x` is the easting. Returns half the water width. Does not place a mesh.
  */
 function riverHalf(x: number): number {
   const t = Math.max(0, x - (PORCH_CENTER.x + PORCH_RADIUS));
@@ -155,6 +166,9 @@ function riverHalf(x: number): number {
 
 /**
  * A smooth bump, 1 at the centre and falling off with distance.
+ *
+ * `x` is the sample. `center` is the peak. `width` is how far the bump
+ * spreads. Returns a value from 0 to 1. Does not place a mesh.
  */
 function bell(x: number, center: number, width: number): number {
   const u = (x - center) / width;
@@ -163,6 +177,9 @@ function bell(x: number, center: number, width: number): number {
 
 /**
  * 0 over the water, rising to 1 once a point is off the banks.
+ *
+ * `x` and `z` are the floor point. Returns 0 on the water and 1 once the
+ * point is 12 metres off the bank. Does not place a mesh.
  */
 function sideOpen(x: number, z: number): number {
   const d = Math.abs(z - riverCenter(x));
@@ -172,6 +189,10 @@ function sideOpen(x: number, z: number): number {
 /**
  * Ground height. Flat inside the porch clearance, then hills on the banks and a low ridge
  * far east.
+ *
+ * `x` and `z` are the floor point. Returns the ground Y. Inside the porch
+ * clearance the ground stays at 0 so the deck sits on a flat pad. Does not
+ * place a mesh.
  */
 function heightAt(x: number, z: number): number {
   const fromPorch = Math.hypot(x - PORCH_CENTER.x, z - PORCH_CENTER.z);
@@ -195,6 +216,10 @@ function heightAt(x: number, z: number): number {
 
 /**
  * Scales a box's UVs so a tile keeps one size in metres on every face.
+ *
+ * `geometry` is the box. `w`, `h`, and `d` are its size in metres. `tileW`
+ * and `tileH` are the tile size, defaulting to 0.36. Returns nothing. Writes
+ * the UVs on `geometry`.
  */
 function worldUvs(geometry: BoxGeometry, w: number, h: number, d: number, tileW = 0.36, tileH = tileW): void {
   const uv = geometry.getAttribute("uv");
@@ -221,6 +246,9 @@ function worldUvs(geometry: BoxGeometry, w: number, h: number, d: number, tileW 
 
 /**
  * A box mesh. When the material has a map, the UVs are scaled to the box.
+ *
+ * `w`, `h`, and `d` are the box size. `material` is the surface. `tileW` and
+ * `tileH` are the tile size. Returns the mesh. Does not add it to the scene.
  */
 function timberBox(
   w: number,
@@ -239,6 +267,10 @@ function timberBox(
 
 /**
  * A canvas texture with mipmaps and linear filtering, for planks and bark seen up close.
+ *
+ * `width` and `height` are the canvas size in pixels. `paint` draws the
+ * tile. Returns the texture, linearly filtered, repeating, and in sRGB.
+ * Throws if the canvas has no 2d context. Creates a canvas.
  */
 function fineTexture(
   width: number,
@@ -266,6 +298,9 @@ function fineTexture(
 
 /**
  * A repeating plank material. tint multiplies the boards.
+ *
+ * `tint` multiplies the boards, and defaults to a warm white. Returns the
+ * material. Paints a canvas.
  */
 function plankMaterial(tint = 0xfff0e2): MeshLambertMaterial {
   const plankTex = fineTexture(256, 256, (ctx, w, h) => {
@@ -293,6 +328,9 @@ function plankMaterial(tint = 0xfff0e2): MeshLambertMaterial {
 
 /**
  * A bark material for posts and rails. tint multiplies the log.
+ *
+ * `tint` multiplies the log, and defaults to a warm white. Returns the
+ * material. Paints a canvas.
  */
 function logMaterial(tint = 0xfff0e2): MeshLambertMaterial {
   const bark = fineTexture(256, 128, (ctx, w, h) => {
@@ -329,6 +367,8 @@ const PORCH_WOOD = 0xfff6ea;
 
 /**
  * Roof height at x, from the ridge peak and the constant pitch.
+ *
+ * `x` is the easting from the ridge. Returns the roof Y. Does not place a mesh.
  */
 function roofY(x: number): number {
   return ROOF_PEAK_Y - ROOF_PITCH * Math.abs(x);
@@ -336,6 +376,10 @@ function roofY(x: number): number {
 
 /**
  * Adds one roof slab between two x positions, pitched to follow the roof.
+ *
+ * `scene` receives the slab. `x0` and `x1` are the ends. `z` is the centre
+ * depth. `depth` is the slab's z size. `material` is the surface. `thick` is
+ * the slab thickness. Returns the slab. Adds it to `scene`.
  */
 function addSlope(
   scene: Scene,
@@ -359,6 +403,10 @@ function addSlope(
 
 /**
  * A round timber rail along x or z.
+ *
+ * `scene` receives the rail. `x`, `y`, and `z` are its centre. `length` is
+ * its length. `axis` is the run. `material` is the bark. Returns nothing.
+ * Adds the rail to `scene`.
  */
 function roundRail(
   scene: Scene,
@@ -382,8 +430,11 @@ function roundRail(
 /**
  * The east deck, its posts and rails, and the porch lantern. Returns where that lantern
  * hangs.
+ *
+ * `scene` receives the porch. Returns the lantern hang point. Adds the deck,
+ * posts, rails, and a cool fill light to `scene`.
  */
-function buildPorch(scene: Scene, sconceLights: PointLight[]): { x: number; y: number; z: number } {
+function buildPorch(scene: Scene): { x: number; y: number; z: number } {
   // The east deck turns the back corner. The house roof already covers that turn.
   const plank = plankMaterial(PORCH_WOOD);
   const edge = plankMaterial(PORCH_WOOD);
@@ -451,11 +502,6 @@ function buildPorch(scene: Scene, sconceLights: PointLight[]): { x: number; y: n
   turnCap.position.set(turnPostX, turnPostH + 0.02, PORCH_WRAP_Z + 0.28);
   scene.add(turnCap);
 
-  const porchLamp = makeWallLantern();
-  porchLamp.root.position.set(postX - (0.2 + WALL_LANTERN_W / 2), 1.65, zMid);
-  scene.add(porchLamp.root);
-  sconceLights.push(porchLamp.light);
-
   const moonFill = new PointLight(0xb7c6e4, 1.4, 3.2, 1.6);
   moonFill.position.set(PORCH_CENTER.x + 0.2, 2.35, PORCH_CENTER.z);
   scene.add(moonFill);
@@ -465,6 +511,9 @@ function buildPorch(scene: Scene, sconceLights: PointLight[]): { x: number; y: n
 /**
  * The valley mesh east of the hall, coloured from the porch out to the horizon, then the
  * pines on it.
+ *
+ * `scene` receives the terrain and the pines. Returns nothing. Adds the
+ * meadow mesh and the instanced trees to `scene`.
  */
 function buildTerrain(scene: Scene): void {
   // Outside the east wall's outer face, so the meadow cannot show on the hall floor.
@@ -549,6 +598,9 @@ function buildTerrain(scene: Scene): void {
 
 /**
  * Instanced pines on the banks, larger and darker near the porch, paler toward the haze.
+ *
+ * `scene` receives the trunks and three crown layers. Returns nothing. Adds
+ * those instanced meshes when at least one tree found a bank.
  */
 function buildTrees(scene: Scene): void {
   const spots: Array<{ x: number; y: number; z: number; s: number; dist: number }> = [];
@@ -558,14 +610,19 @@ function buildTrees(scene: Scene): void {
     const side = hash(i * 4.1) < 0.5 ? -1 : 1;
     const ridge = 9 + hash(i * 6.7) * 22;
     const z = riverCenter(x) + side * ridge + (hash(i * 8.9) - 0.5) * 7;
+    // Keep trunks off the water and a strip of wet bank.
     if (Math.abs(z - riverCenter(x)) < riverHalf(x) + 2.4) {
       continue;
     }
     const y = heightAt(x, z);
     const crest = y - Math.max(heightAt(x + 4, z), heightAt(x - 4, z), heightAt(x, z + 4), heightAt(x, z - 4));
+    // A hollow sits the trunk below its neighbours. Drop most of those so the
+    // bank does not look sunken.
     if (crest < -0.05 && hash(i * 1.7) > 0.4) {
       continue;
     }
+    // Past 95 metres the pines are already small. Thin them so the haze is not
+    // a solid wall of cones.
     if (dist > 95 && hash(i * 3.3) > 0.5) {
       continue;
     }
@@ -617,6 +674,9 @@ function buildTrees(scene: Scene): void {
 
 /**
  * The lake and river ribbon, with a ripple texture and a second pass for the moon glint.
+ *
+ * Takes no parameters. Returns the water mesh and the two maps the hall
+ * scrolls. Builds the ribbon. Does not add it to the scene.
  */
 function buildRiver(): { mesh: Mesh; ripples: Texture; glint: Texture } {
   const x0 = PORCH_CENTER.x + PORCH_RADIUS + 0.55;
@@ -736,6 +796,8 @@ function buildRiver(): { mesh: Mesh; ripples: Texture; glint: Texture } {
 
 /**
  * A few flattened stones along the near banks.
+ *
+ * `scene` receives the rocks. Returns nothing. Adds eight stones to `scene`.
  */
 function addShoreRocks(scene: Scene): void {
   const stone = new MeshLambertMaterial({ color: 0x6e6860, flatShading: true });
@@ -751,6 +813,9 @@ function addShoreRocks(scene: Scene): void {
     const pz = 1.2 / len;
     const rock = new Mesh(new SphereGeometry(0.75 + (i % 3) * 0.28, 6, 5), stone);
     rock.scale.set(1.4, 0.58, 1.1);
+    // The river bends, so a z offset would miss the bank. Push each stone out
+    // along the water normal, just past the edge. Alternate sides so both
+    // near shores get a rock.
     rock.position.set(x + px * half * side * 1.02, 0.22, cx + pz * half * side * 1.02);
     scene.add(rock);
   }
@@ -758,8 +823,14 @@ function addShoreRocks(scene: Scene): void {
 
 /**
  * The night sky dome, the moon and its halo, the horizon glow, and the stars.
+ *
+ * `scene` receives the night-sky group. Returns nothing. Adds that group to
+ * `scene`. The group is named night-sky so a later hide of the built cabin
+ * can lift the dome, moon, and stars onto the scene and keep the night.
  */
 function buildSky(scene: Scene): void {
+  const nightSky = new Group();
+  nightSky.name = "night-sky";
   const skyTex = pixelTexture(64, 128, (ctx, w, h) => {
     for (let y = 0; y < h; y += 1) {
       const t = y / (h - 1);
@@ -780,15 +851,20 @@ function buildSky(scene: Scene): void {
   skyTex.magFilter = LinearFilter;
   skyTex.minFilter = LinearFilter;
   skyTex.generateMipmaps = true;
+  // The dome sits east of the hall, over the valley, so the porch and the
+  // patio look into the night instead of the scene background.
   sky.position.set(ROOM.east + 36, 6, WINDOW_Z - 4);
-  scene.add(sky);
+  nightSky.add(sky);
 
   const moon = new Mesh(
     new SphereGeometry(2.55, 20, 16),
     new MeshBasicMaterial({ color: 0xfff8e4, fog: false, toneMapped: false }),
   );
+  moon.name = "night-moon";
+  // MOON_AT is high over the front gable, just right of the peak on the
+  // start screen, and still in the upper third of the porch view.
   moon.position.set(MOON_AT.x, MOON_AT.y, MOON_AT.z);
-  scene.add(moon);
+  nightSky.add(moon);
 
   const haloTex = pixelTexture(64, 64, (ctx, w, h) => {
     const g = ctx.createRadialGradient(w / 2, h / 2, 2, w / 2, h / 2, w / 2);
@@ -814,9 +890,12 @@ function buildSky(scene: Scene): void {
       toneMapped: false,
     }),
   );
+  halo.name = "night-moon-halo";
   halo.position.set(MOON_AT.x, MOON_AT.y, MOON_AT.z);
+  // The halo is a disc. Face it toward the glass doors so the porch sees
+  // the glow around the moon instead of an edge.
   halo.lookAt(ROOM.east - 2, 3, WINDOW_Z);
-  scene.add(halo);
+  nightSky.add(halo);
 
   const horizonTex = pixelTexture(8, 32, (ctx, w, h) => {
     const g = ctx.createLinearGradient(0, 0, 0, h);
@@ -839,18 +918,28 @@ function buildSky(scene: Scene): void {
     }),
   );
   horizonGlow.scale.set(70, 16, 1);
+  // Sit the glow on the river far east, facing the porch, so the valley
+  // ends in a pale band rather than a hard cut against the dome.
   horizonGlow.position.set(ROOM.east + 95, 3.2, riverCenter(ROOM.east + 95));
   horizonGlow.lookAt(PORCH_CENTER.x, 1.6, PORCH_CENTER.z);
-  scene.add(horizonGlow);
+  nightSky.add(horizonGlow);
 
   /**
    * Scatters points on the upper half of the sky dome.
+   *
+   * `count` is how many stars to try. `size` is the point size. `color` is
+   * the tint. `seed` starts this field's generator. Returns nothing. Adds a
+   * Points mesh to the night-sky group. Stars below y 16 are skipped so they
+   * stay out of the horizon glow.
    */
   const placeStars = (count: number, size: number, color: number, seed: number): void => {
     const starPositions: number[] = [];
     let s = seed;
     /**
      * The next value from this star field's seed.
+     *
+     * Takes no parameters. Returns a value in 0..1 and advances the seed.
+     * Does not place a star.
      */
     const rand = (): number => {
       s = (s * 16807) % 2147483647;
@@ -865,6 +954,8 @@ function buildSky(scene: Scene): void {
       const cz = WINDOW_Z - 4;
       const y = cy + radius * Math.cos(phi);
       if (y < 16) {
+        // Keep stars above the horizon glow. A low star would sit in that
+        // pale band and read as a speck on the valley.
         continue;
       }
       starPositions.push(
@@ -875,7 +966,7 @@ function buildSky(scene: Scene): void {
     }
     const geo = new BufferGeometry();
     geo.setAttribute("position", new Float32BufferAttribute(starPositions, 3));
-    scene.add(new Points(
+    nightSky.add(new Points(
       geo,
       new PointsMaterial({
         color,
@@ -888,10 +979,13 @@ function buildSky(scene: Scene): void {
   };
   placeStars(520, 1.35, 0xd5def2, 17);
   placeStars(90, 2.4, 0xfff6dd, 53);
+  scene.add(nightSky);
 }
 
 /**
  * The hall's rubble texture, used on the cabin's stone skin.
+ *
+ * Takes no parameters. Returns the material. Starts a texture load.
  */
 function cabinStone(): MeshLambertMaterial {
   const tex = new TextureLoader().load(wallStoneUrl);
@@ -906,6 +1000,8 @@ function cabinStone(): MeshLambertMaterial {
 
 /**
  * A small pixel-stone material for the path slabs.
+ *
+ * Takes no parameters. Returns the material. Paints a canvas.
  */
 function stoneMaterial(): MeshLambertMaterial {
   const tex = pixelTexture(32, 32, (ctx, w, h) => {
@@ -928,6 +1024,9 @@ function stoneMaterial(): MeshLambertMaterial {
 
 /**
  * One round log post, standing on the ground.
+ *
+ * `scene` receives the post. `x` and `z` are its floor place. `postH` is
+ * its height. Returns nothing. Adds the post to `scene`.
  */
 function addPorchPost(scene: Scene, x: number, z: number, postH: number): void {
   const log = logMaterial(PORCH_WOOD);
@@ -938,6 +1037,9 @@ function addPorchPost(scene: Scene, x: number, z: number, postH: number): void {
 
 /**
  * A pine of stacked cones. Returns the crown so the hall can sway it.
+ *
+ * `scene` receives the tree. `x` and `z` are its floor place. `h` is its
+ * height. Returns the crown group. Adds the tree to `scene`.
  */
 function addPine(scene: Scene, x: number, z: number, h: number): Group {
   const trunkRadius = Math.max(0.08, h * 0.011);
@@ -975,6 +1077,10 @@ function addPine(scene: Scene, x: number, z: number, h: number): Group {
 
 /**
  * The stone triangle that fills one gable.
+ *
+ * `scene` receives the gable. `z0` is the near face. `depth` is how far the
+ * fill runs. `material` is the stone. Returns nothing. Adds the mesh to
+ * `scene`.
  */
 function addGable(scene: Scene, z0: number, depth: number, material: MeshLambertMaterial): void {
   const half = 3.72;
@@ -985,6 +1091,8 @@ function addGable(scene: Scene, z0: number, depth: number, material: MeshLambert
     -half, y0, z1, half, y0, z1, 0, y1, z1,
     -half, y0, z0, half, y0, z0, 0, y1, z0,
   ]);
+  // The wall tile is 2.8 m by 1.4 m. These UVs lay that tile across a 6.96 m
+  // by 2.12 m face, so the gable rubble stays the same size as the stone piers.
   const uvs = new Float32Array([
     0, 0, 6.96 / 2.8, 0, 3.48 / 2.8, 2.12 / 1.4,
     0, 0, 6.96 / 2.8, 0, 3.48 / 2.8, 2.12 / 1.4,
@@ -1002,6 +1110,8 @@ function addGable(scene: Scene, z0: number, depth: number, material: MeshLambert
   geometry.computeVertexNormals();
   const fill = material.clone();
   fill.side = DoubleSide;
+  // Pull the fill toward the camera so it does not fight the roof or the wall.
+  // The barge boards use a stronger offset and stay in front.
   fill.polygonOffset = true;
   fill.polygonOffsetFactor = -1;
   fill.polygonOffsetUnits = -1;
@@ -1010,6 +1120,10 @@ function addGable(scene: Scene, z0: number, depth: number, material: MeshLambert
 
 /**
  * A stone box, textured at the wall's tile size.
+ *
+ * `scene` receives the panel. `x`, `y`, and `z` are its centre. `w`, `h`,
+ * and `d` are its size. `material` is the stone. Returns nothing. Adds the
+ * panel to `scene`.
  */
 function stonePanel(
   scene: Scene,
@@ -1029,6 +1143,9 @@ function stonePanel(
 /**
  * The south face of the cabin: posts, roof, gable timbers, stone piers, and the two
  * glowing windows.
+ *
+ * `scene` receives the front house. Returns nothing. Adds the posts, roof,
+ * gables, stone, windows, and warm window lights to `scene`.
  */
 function buildFrontHouse(scene: Scene): void {
   // Stone skin and posts sit outside the interior wall, with a gap, so the faces never coincide.
@@ -1116,6 +1233,10 @@ function buildFrontHouse(scene: Scene): void {
 
 /**
  * A diagonal timber in the front gable, from one end to the other.
+ *
+ * `scene` receives the timber. `x0`, `y0`, `x1`, and `y1` are the ends.
+ * `z` is its depth. `material` is the wood. Returns nothing. Adds the
+ * timber to `scene`.
  */
 function gableMember(
   scene: Scene,
@@ -1136,10 +1257,15 @@ function gableMember(
 
 /**
  * Low ridges behind the cabin and the pines in front of it. Returns the pine crowns.
+ *
+ * `scene` receives the ridges and pines. Returns the pine crowns so the hall
+ * can sway them. Adds the meshes to `scene`.
  */
 function buildFrontWilds(scene: Scene): Group[] {
   const ridge = new MeshLambertMaterial({ color: 0x24344c, flatShading: true });
   const snow = new MeshLambertMaterial({ color: 0x9aadc0, flatShading: true });
+  // Behind and beside the cabin, so the front door and the porch still look
+  // into open night. The far ridge at z -68 closes the skyline.
   const ranges: Array<[number, number, number, number]> = [
     [-42, 2, 24, 16],
     [22, -30, 22, 18],
@@ -1160,6 +1286,8 @@ function buildFrontWilds(scene: Scene): Group[] {
     scene.add(cap);
   }
 
+  // Flank the steps and the cabin sides. Leave the door, the path, and the
+  // porch deck open. Heights sit above the 5.7 m peak.
   const pinesAt: Array<[number, number, number]> = [
     [-11.5, ROOM.front + 6.5, 13.5],
     [-15.2, ROOM.front + 12, 11.2],
@@ -1180,11 +1308,16 @@ function buildFrontWilds(scene: Scene): Group[] {
 
 /**
  * Shrubs and grass clumps along the front deck.
+ *
+ * `scene` receives the clumps. `deckZ1` is the front edge of the deck.
+ * Returns nothing. Adds the shrubs and blades to `scene`.
  */
 function addFrontFoliage(scene: Scene, deckZ1: number): void {
   const grass = new MeshLambertMaterial({ color: 0x3d5a32, flatShading: true });
   const bush = new MeshLambertMaterial({ color: 0x244232, flatShading: true });
   const dark = new MeshLambertMaterial({ color: 0x1a3324, flatShading: true });
+  // Beside the stairs and the path, and at the west wall and the porch wrap.
+  // The door line stays clear.
   const clumps: Array<[number, number, number]> = [
     [-2.6, deckZ1 + 0.15, 0.7],
     [2.35, deckZ1 + 0.05, 0.65],
@@ -1198,6 +1331,7 @@ function addFrontFoliage(scene: Scene, deckZ1: number): void {
     [-4.2, ROOM.front + 3.4, 1],
   ];
   for (const [x, z, scale] of clumps) {
+    // The larger corner clumps use the darker bush so those masses read as shade.
     const shrub = new Mesh(new ConeGeometry(0.42 * scale, 0.55 * scale, 6), scale > 0.8 ? dark : bush);
     shrub.position.set(x, 0.22 * scale, z);
     scene.add(shrub);
@@ -1214,8 +1348,11 @@ function addFrontFoliage(scene: Scene, deckZ1: number): void {
 
 /**
  * The front deck, the three steps, the rails, the path, and the lanterns by the door.
+ *
+ * `scene` receives the approach. Returns nothing. Adds the yard, deck,
+ * steps, rails, path, foliage, and a cool fill light to `scene`.
  */
-function buildFrontApproach(scene: Scene, sconceLights: PointLight[]): void {
+function buildFrontApproach(scene: Scene): void {
   // Front porch + stairs under the night gate plate (blueprint south edge).
   const yard = new Mesh(
     new BoxGeometry(80, 0.2, 70),
@@ -1265,16 +1402,6 @@ function buildFrontApproach(scene: Scene, sconceLights: PointLight[]): void {
     step.position.set(FRONT_DOOR_X, y, z);
     scene.add(step);
   }
-
-  const aboveDoor = makeWallLantern();
-  aboveDoor.root.position.set(FRONT_DOOR_X, 2.58, FRONT_STONE_Z + FRONT_STONE_DEPTH / 2 + 0.015);
-  scene.add(aboveDoor.root);
-  sconceLights.push(aboveDoor.light);
-
-  const cornerLantern = makeWallLantern(false);
-  cornerLantern.root.position.set(-3.32, 1.08 + WALL_LANTERN_H / 2 - 0.03, deckZ1 - 0.1);
-  scene.add(cornerLantern.root);
-  sconceLights.push(cornerLantern.light);
 
   addPorchPost(scene, -3.2, ROOM.front + 0.55, 1.55);
   addPorchPost(scene, returnX1 - 0.35, ROOM.front + 0.7, 1.55);
@@ -1350,6 +1477,9 @@ function buildFrontApproach(scene: Scene, sconceLights: PointLight[]): void {
 
 /**
  * The fieldstone stack above the back wall, and the soft smoke puffs that rise from it.
+ *
+ * `scene` receives the stack and the puffs. Returns the smoke meshes so the
+ * hall can lift them. Adds them to `scene`.
  */
 function buildChimneySmoke(scene: Scene): Mesh[] {
   // Fieldstone stack above the back wall, with soft rising smoke puffs for the night plate.
@@ -1386,6 +1516,12 @@ function buildChimneySmoke(scene: Scene): Mesh[] {
 /**
  * Builds the cabin, the valley, and the sky. Returns the water, lanterns, smoke, and pines
  * the hall animates.
+ *
+ * `scene` receives the built cabin. Returns the water maps, river, porch
+ * lantern hang, empty lantern lists, smoke, and pine crowns. Adds a group
+ * named built-cabin. Cabin meshes go into cabin-body. The valley, pines,
+ * river, rocks, and night sky go into the outer group. Restores `scene.add`
+ * even if a build throws.
  */
 export function buildOutside(scene: Scene): OutsideExtras {
   const root = new Group();
@@ -1397,6 +1533,9 @@ export function buildOutside(scene: Scene): OutsideExtras {
   let intoBody = false;
   /**
    * Sends each new mesh to the cabin body or the yard root, depending on intoBody.
+   *
+   * `objects` are the meshes just built. Returns `scene`. Parents each object
+   * under cabin-body or built-cabin. Does not add them to the scene itself.
    */
   scene.add = ((...objects: Object3D[]) => {
     const host = intoBody ? body : root;
@@ -1406,13 +1545,12 @@ export function buildOutside(scene: Scene): OutsideExtras {
     return scene;
   }) as Scene["add"];
   try {
-    const sconceLights: PointLight[] = [];
     intoBody = true;
-    const lanternAt = buildPorch(scene, sconceLights);
+    const lanternAt = buildPorch(scene);
     intoBody = false;
     buildTerrain(scene);
     intoBody = true;
-    buildFrontApproach(scene, sconceLights);
+    buildFrontApproach(scene);
     buildFrontHouse(scene);
     intoBody = false;
     const pines = buildFrontWilds(scene);
@@ -1422,13 +1560,15 @@ export function buildOutside(scene: Scene): OutsideExtras {
     const river = buildRiver();
     scene.add(river.mesh);
     addShoreRocks(scene);
+    // The sky starts under built-cabin. Hiding that cabin would hide the
+    // night unless the named group is later lifted onto the scene.
     buildSky(scene);
     return {
       waterMaps: [river.ripples, river.glint],
       river: river.mesh,
       lanternAt,
       frontLanterns: [],
-      sconceLights,
+      sconceLights: [],
       smoke,
       pines,
     };

@@ -34,6 +34,7 @@
   box-sizing: border-box;
 }
 
+/* The hidden attribute must win over later display rules on panels and buttons. */
 [hidden] {
   display: none !important;
 }
@@ -73,6 +74,7 @@ button {
   border: 0;
 }
 
+/* The room fills the window; dvh covers mobile browser chrome that vh misses. */
 .room {
   position: relative;
   height: 100vh;
@@ -96,6 +98,7 @@ button {
   transition: transform 800ms ease;
 }
 
+/* An older window lean. The later .hall.is-to-window rule clears it for the canvas hall. */
 .hall.is-to-window {
   transform: perspective(1100px) rotateY(-12deg) translate(-2%, -1.5%) scale(1.03);
   transform-origin: 82% 28%;
@@ -315,6 +318,7 @@ button {
   padding-bottom: 4px;
 }
 
+/* Empty shelves show the candle and other props; a filled row hides them. */
 .plank:has(.shelf-row:empty) .props {
   display: flex;
 }
@@ -628,6 +632,7 @@ button {
   overflow-y: auto;
 }
 
+/* Hidden copy of the paragraph, used only to measure where the caret sits. */
 .quill-mirror {
   position: absolute;
   left: 0;
@@ -808,10 +813,12 @@ button {
   letter-spacing: 0.02em;
 }
 
+/* Page numbers stay off the bound reader and the proof. */
 .folio {
   display: none;
 }
 
+/* The carry overlay sits above the room and does not take clicks. */
 .flight {
   position: absolute;
   inset: 0;
@@ -1006,6 +1013,7 @@ button {
   transition: transform 180ms ease-out;
 }
 
+/* A held coin follows the pointer with no ease, and sits above the other coin. */
 .coin.is-held {
   z-index: 2;
   transition: none;
@@ -1036,6 +1044,7 @@ button {
     radial-gradient(ellipse at 50% 42%, rgba(255, 214, 150, 0.2), rgba(40, 24, 12, 0.38) 70%);
 }
 
+/* After a drink, the room softens while the haze overlay is up. */
 .room.is-hazy .hall-scene {
   filter: blur(2.4px) saturate(0.7) brightness(0.92);
 }
@@ -1055,6 +1064,7 @@ button {
   pointer-events: none;
 }
 
+/* The tool strip ignores clicks so the hall stays reachable; the buttons take them back. */
 .top-tools {
   position: absolute;
   top: 12px;
@@ -1083,6 +1093,7 @@ body[data-signed="1"] .signed-tools {
   display: inline-flex;
 }
 
+/* Signed-in tools stay off the front door, even after a session is open. */
 body[data-place="gate"] .signed-tools,
 body[data-place="gate"] #friends-panel,
 body[data-place="gate"] #new-scroll,
@@ -1101,6 +1112,7 @@ body[data-place="gate"] #send-back {
   text-transform: uppercase;
 }
 
+/* The status line sits under the brand and stays clear of the side tools. */
 .toast {
   position: absolute;
   left: 50%;
@@ -1165,6 +1177,7 @@ body[data-place="gate"] #send-back {
   background: #f0d6a8;
 }
 
+/* Chrome covers the hall without blocking it; each control takes its own clicks. */
 .chrome {
   position: absolute;
   inset: 0;
@@ -1185,7 +1198,7 @@ body[data-place="gate"] #send-back {
   z-index: 11;
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 10px;
+  gap: 8px;
   align-items: center;
   justify-content: center;
   max-width: min(40rem, calc(100% - 24px));
@@ -1200,6 +1213,7 @@ body[data-place="gate"] #send-back {
   display: inline-flex;
 }
 
+/* Once inside, the create and sign-in panel stays hidden. */
 body[data-signed="1"] .gate-panel,
 body[data-place="start"] .gate-panel,
 body[data-place="shelf"] .gate-panel,
@@ -1285,6 +1299,7 @@ body[data-place="page"] .gate-panel {
   outline-offset: 2px;
 }
 
+/* A later screen-reader clip; pre-wrap keeps the hidden copy's line breaks. */
 .sr-only {
   position: absolute;
   width: 1px;
@@ -1303,7 +1318,7 @@ body[data-place="page"] .gate-panel {
   z-index: 11;
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 10px;
+  gap: 8px;
   align-items: center;
   justify-content: center;
   max-width: min(44rem, calc(100% - 24px));
@@ -1392,6 +1407,13 @@ body[data-place="page"] .gate-panel {
   flex: 1 1 100%;
 }
 
+/* The cabin tour sits on the left, unlike the other pop panels. */
+#cabin-guide:not([hidden]) {
+  left: 12px;
+  right: auto;
+  width: min(22rem, calc(100vw - 24px));
+}
+
 #friend-list,
 #friend-picks,
 #waiting-list {
@@ -1404,6 +1426,7 @@ body[data-place="page"] .gate-panel {
   flex: 1 1 100%;
 }
 
+/* Scroll, page, and desk controls stay hidden until that state is on the body. */
 .chrome [data-when="scroll"],
 .chrome [data-when="page"],
 .chrome [data-when="desk"] {
@@ -1416,10 +1439,12 @@ body[data-desk="1"] .chrome [data-when="desk"]:not([hidden]) {
   display: inline-flex;
 }
 
+/* A read-only delivery hides the handwriting choices. */
 body[data-editable="0"] .field-face {
   display: none !important;
 }
 
+/* The writing capture is taken out of view while the hall paints the open scroll. */
 .table.is-capture {
   position: absolute;
   width: 1px;
@@ -1447,7 +1472,7 @@ body[data-editable="0"] .field-face {
 
 .face-choices {
   display: flex;
-  gap: 6px;
+  gap: 8px;
 }
 
 .chrome button,
@@ -1461,7 +1486,11 @@ body[data-editable="0"] .field-face {
 }
 
 .chrome button {
-  padding: 6px 10px;
+  padding: 6px 12px;
+  border: 2px solid #c4a36a;
+  font-family: "Barlow Condensed", "Arial Narrow", sans-serif;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
 }
 
 .chrome button[aria-pressed="true"] {
@@ -1571,6 +1600,7 @@ body[data-editable="0"] .field-face {
   border: 2px solid #c4a36a;
 }
 
+/* Send-back sits under the arrival notice so the two do not cover each other. */
 #send-back.hall-arrival {
   top: 98px;
 }
@@ -1601,6 +1631,7 @@ body[data-editable="0"] .field-face {
   text-transform: uppercase;
 }
 
+/* The canvas hall does not lean toward the window. */
 .hall.is-to-window {
   transform: none;
 }
@@ -1620,6 +1651,7 @@ body[data-editable="0"] .field-face {
   background: #121614;
 }
 
+/* During the arrival scene the gate buttons stay invisible until the drop finishes. */
 body[data-arrival="scene"] .gate-panel,
 body[data-arrival="scene"] .enter-hall {
   opacity: 0;
@@ -1657,19 +1689,21 @@ body[data-arrival="scene"] .enter-hall {
 .sign-in-panel {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 10px;
+  gap: 8px;
   align-items: center;
   justify-content: center;
 }
 
 #recover-cabin,
-#sign-out {
+#sign-out,
+#sign-in-back {
   flex: 1 1 100%;
   color: #f0d6a8;
   background: transparent;
   border-style: dashed;
 }
 
+/* The canvas hall fills the room; the old CSS furniture and toys stay off. */
 .hall-scene {
   position: absolute;
   inset: 0;
@@ -1701,6 +1735,7 @@ body[data-arrival="scene"] .enter-hall {
   }
 }
 
+/* The hidden shelf list is kept for labels; the hall draws the spines. */
 #drafts {
   position: absolute;
   left: 14px;
@@ -1725,6 +1760,7 @@ body[data-arrival="scene"] .enter-hall {
   pointer-events: auto;
 }
 
+/* The writing volume is placed on the hall scroll and does not take clicks of its own. */
 #volume {
   position: absolute;
   z-index: 3;
@@ -1826,6 +1862,7 @@ body[data-arrival="scene"] .enter-hall {
   margin: 0;
 }
 
+/* The open sheet is clipped to a torn edge and outlined with stacked drop-shadows. */
 #volume .vellum {
   display: flex;
   flex-direction: column;
@@ -1918,6 +1955,7 @@ body[data-arrival="scene"] .enter-hall {
   box-shadow: inset 0 -10px 0 #7a2e2a;
 }
 
+/* SVG filters for the hall stay in the page without taking layout space. */
 .hall-filters {
   position: absolute;
   width: 0;
@@ -1941,31 +1979,70 @@ body.builder-page {
   overflow: hidden;
 }
 
+/* The tray width is dragged; hiding it leaves a narrow strip for the toggle. */
 .builder {
   display: grid;
   grid-template-columns: var(--tray-width, 640px) minmax(0, 1fr);
   height: 100%;
+  transition: grid-template-columns 220ms ease;
+}
+
+.builder.is-tray-resizing {
+  transition: none;
 }
 
 .builder.is-tray-hidden {
-  grid-template-columns: 148px minmax(0, 1fr);
+  grid-template-columns: 168px minmax(0, 1fr);
 }
 
 .builder.is-tray-hidden .builder-tray {
   padding: 12px 8px;
+  overflow: hidden;
 }
 
-.builder.is-tray-hidden .builder-tray-bar {
-  flex-direction: column;
-  align-items: stretch;
-}
-
+/* The tray is a size container so a narrow tray can stack its bar. */
 .builder-tray {
   position: relative;
-  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  container-type: inline-size;
+  overflow: hidden;
   padding: 16px 16px 12px;
   background: #2a221c;
   border-right: 2px solid rgba(232, 196, 140, 0.55);
+}
+
+@container (max-width: 220px) {
+  .builder-tray-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
+/* The yard tools and the piece list each scroll, so both stay on screen. */
+#builder-tray-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+#builder-tray-body > .builder-note {
+  flex: none;
+}
+
+.builder-tools {
+  flex: 1 1 0;
+  max-height: 46%;
+  min-height: 0;
+  overflow: auto;
+}
+
+.builder-catalog {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
 }
 
 .builder-tray-bar {
@@ -1996,10 +2073,17 @@ body.builder-page {
   background: #f0d6a8;
 }
 
+#builder-tray-toggle:focus-visible {
+  outline: 2px solid #f0d6a8;
+  outline-offset: 2px;
+}
+
+/* A hidden tray keeps only the bar, so the yard can use the rest of the window. */
 .builder.is-tray-hidden .builder-tray > :not(.builder-tray-bar) {
   display: none;
 }
 
+/* The drag handle sits on the tray edge and keeps touch from scrolling the page. */
 .builder-tray-resize {
   position: absolute;
   top: 0;
@@ -2218,6 +2302,7 @@ body.builder-page {
   color: #f6efe2;
 }
 
+/* The yard canvas fills the remaining grid cell and keeps touch for looking around. */
 .builder-view {
   display: block;
   width: 100%;
@@ -2280,6 +2365,7 @@ body.builder-page {
   margin: 0 0 4px;
 }
 
+/* A collapsed key sheet keeps only the toggle. */
 .builder-keys-sheet.is-collapsed {
   width: auto;
   padding: 8px;
@@ -2311,6 +2397,7 @@ body.builder-page {
   background: rgba(16, 10, 8, 0.55);
 }
 
+/* The key overlay uses grid, so hidden must clear that display. */
 .builder-keys[hidden] {
   display: none;
 }

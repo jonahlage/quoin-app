@@ -10,8 +10,10 @@ export type AttributedSection = {
 };
 
 /**
- * The line shown while the raven is carrying a scroll away. A blank title is
- * called untitled.
+ * The line shown while the raven is carrying a scroll away.
+ *
+ * `name` is the scroll title. Returns the notice. A blank title is called
+ * untitled. Does not send the scroll.
  */
 export function deliveryNotice(name: string): string {
   const shown = name.trim().length > 0 ? name.trim() : "untitled";
@@ -19,9 +21,12 @@ export function deliveryNotice(name: string): string {
 }
 
 /**
- * The shelf caption for a scroll that is not in the owner's hands. The owner's
- * own scroll gets a blank caption. One in flight is with the raven, and
- * otherwise the caption names the holder.
+ * The shelf caption for a scroll that is not in the owner's hands.
+ *
+ * `inFlight` is whether the raven still has it, `heldByOwner` is whether this
+ * library holds it, and `holderName` is the friend's name. Returns a blank
+ * caption for the owner's own scroll. One in flight is with the raven, and
+ * otherwise the caption names the holder. Does not change the shelf.
  */
 export function holderShelfLabel(inFlight: boolean, heldByOwner: boolean, holderName: string): string {
   if (heldByOwner) {
@@ -48,9 +53,13 @@ export type SealedSection = {
 };
 
 /**
- * The sealed sections for a new round. Earlier sections are copied, so a later
- * edit cannot change the round already stored, and an addition is appended when
- * the holder wrote one.
+ * The sealed sections for a new round.
+ *
+ * `prior` is the sections already stored and `addition` is the new sealed
+ * section, or null when nothing was added. Returns a new list. Earlier
+ * sections are copied, so a later edit cannot change the round already stored,
+ * and an addition is appended when the holder wrote one. Does not post the
+ * round.
  */
 export function nextRound(prior: SealedSection[], addition: SealedSection | null): SealedSection[] {
   const kept = prior.map((section) => ({ ...section }));
@@ -63,8 +72,12 @@ export function nextRound(prior: SealedSection[], addition: SealedSection | null
 
 /**
  * True when every prior section is still present, unchanged, at the start of
- * what was posted. A shorter list, or any rewritten field, means the history was
- * changed.
+ * what was posted.
+ *
+ * `prior` is the stored history and `posted` is the list that came back.
+ * Returns false when the posted list is shorter, or any rewritten field means
+ * the history was changed. Extra sections after the prior ones are allowed.
+ * Does not post anything.
  */
 export function roundsUntouched(prior: SealedSection[], posted: SealedSection[]): boolean {
   if (posted.length < prior.length) {
@@ -90,8 +103,12 @@ export function roundsUntouched(prior: SealedSection[], posted: SealedSection[])
 /**
  * Lay out the letter a person reads: the original writing, then each addition
  * under its author, then a draft under its own heading when one is in progress.
- * The returned index is where the draft begins, so the editor can keep it apart
- * from the sealed text.
+ *
+ * `original` is the sealed writing, `additions` is each named addition, and
+ * `draft` is the in-progress words, or null when none is open. Returns the
+ * composed body and the index where the draft begins, so the editor can keep
+ * it apart from the sealed text. When there is no draft, draftStart is the end
+ * of the body. Does not draw the page.
  */
 export function composeLetter(
   original: string,

@@ -21,6 +21,9 @@ import {
   verifyBytes,
 } from "../src/vault.ts";
 
+/**
+ * A Crockford fingerprint of ten bytes is sixteen characters, formats with dashes, and strips case and dashes.
+ */
 test("crockford fingerprint of ten bytes is sixteen characters", () => {
   const bytes = new Uint8Array([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
   const id = crockford(bytes);
@@ -31,15 +34,22 @@ test("crockford fingerprint of ten bytes is sixteen characters", () => {
   assert.equal(barePublicId("000G-40R4-0M30-E209"), id);
 });
 
+/**
+ * The public id is the Crockford prefix of the encryption key, not the signing key, and private keys cannot be exported.
+ */
 test("public id is the crockford prefix of the encryption key", async () => {
   const keys = await generateIdentity();
   assert.equal(keys.publicId, await publicIdFromSpki(keys.encSpki));
   assert.equal(keys.publicId.length, 16);
   assert.notEqual(keys.publicId, await publicIdFromSpki(keys.signSpki));
+  // Non-extractable keys must refuse a pkcs8 export.
   await assert.rejects(() => crypto.subtle.exportKey("pkcs8", keys.encPrivateKey));
   await assert.rejects(() => crypto.subtle.exportKey("pkcs8", keys.signPrivateKey));
 });
 
+/**
+ * A scroll encrypts to the owner and a second reader, the blob has no plaintext, and a stranger cannot open it.
+ */
 test("a scroll encrypts to the owner and a second reader, and the server blob has no plaintext", async () => {
   const owner = await generateIdentity();
   const friend = await generateIdentity();
@@ -59,6 +69,9 @@ test("a scroll encrypts to the owner and a second reader, and the server blob ha
   await assert.rejects(() => decryptEnvelope(envelope, stranger));
 });
 
+/**
+ * A signature verifies on the original bytes and fails after a flipped byte.
+ */
 test("signing key verifies and a flipped byte does not", async () => {
   const keys = await generateIdentity();
   const message = new TextEncoder().encode("seal this scroll");
@@ -68,6 +81,9 @@ test("signing key verifies and a flipped byte does not", async () => {
   assert.equal(await verifyBytes(keys.signPublicKey, message, signature), false);
 });
 
+/**
+ * A sealed link opens from the fragment key and from the owner wrap, and the packed form hides the title and the key.
+ */
 test("a sealed link opens from the fragment key and from the owner wrap", async () => {
   const owner = await generateIdentity();
   const plaintext = '{"title":"Sealed night","blocks":[]}';
@@ -88,8 +104,12 @@ test("a sealed link opens from the fragment key and from the owner wrap", async 
   assert.equal(JSON.stringify(mark).includes("quiet"), false);
 });
 
+/**
+ * A recovery phrase restores a working key on a fresh browser, and the restored key can send and receive.
+ */
 test("a recovery phrase restores a working key, as on a fresh browser", async () => {
   const original = await generateIdentity();
+  // takeFreshExport is the one-time pkcs8 copy made at generation, as a backup would store.
   const fresh = takeFreshExport();
   assert.ok(fresh);
   const phrase = recoveryPhrase();

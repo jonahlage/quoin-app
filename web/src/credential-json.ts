@@ -2,8 +2,11 @@
 // into {}, and the server then cannot read the credential at all.
 
 /**
- * Encode bytes as unpadded base64url so they can travel inside JSON. Ordinary
- * base64 uses characters that JSON and URLs treat specially.
+ * Encode bytes as unpadded base64url so they can travel inside JSON.
+ *
+ * `bytes` is an ArrayBuffer or view from a WebAuthn extension. Returns the
+ * unpadded string. Ordinary base64 uses characters that JSON and URLs treat
+ * specially. Does not walk nested objects.
  */
 function base64UrlBytes(bytes: Uint8Array): string {
   let binary = "";
@@ -16,9 +19,13 @@ function base64UrlBytes(bytes: Uint8Array): string {
 
 /**
  * Walk a WebAuthn extension result and turn every ArrayBuffer into base64url,
- * including buffers nested in arrays and objects. JSON.stringify would otherwise
- * save those buffers as empty objects, and the server could not read the
- * credential.
+ * including buffers nested in arrays and objects.
+ *
+ * `value` is the extension result, or any nested piece of it. Returns the same
+ * shape with buffers replaced by base64url strings. JSON.stringify would
+ * otherwise save those buffers as empty objects, and the server could not read
+ * the credential. Leaves strings, numbers, booleans, and null as they are.
+ * Does not send the credential.
  */
 export function encodeExtensions(value: unknown): unknown {
   if (typeof ArrayBuffer !== "undefined" && value instanceof ArrayBuffer) {
