@@ -20,8 +20,10 @@ type Loose = Record<string, unknown>;
 
 /**
  * Parse scroll JSON and rewrite it in the field order a content hash depends on.
- * Writings over 64KiB, and writings that do not match the scroll shape, are
- * rejected.
+ *
+ * `json` is the scroll as text. Returns the canonical string and the title, or
+ * null when the JSON is invalid, the shape is wrong, or the writing is over
+ * 64KiB before or after rewriting. Does not encrypt.
  */
 export function canonicalize(json: string): CanonicalDocument | null {
   if (byteLength(json) > 64 * 1024) {
@@ -44,8 +46,13 @@ export function canonicalize(json: string): CanonicalDocument | null {
 }
 
 /**
- * Whether a mark's range lands inside the block it names. A figure only accepts
- * an empty range, and a title or paragraph mark has to sit inside the text.
+ * Whether a mark's range lands inside the block it names.
+ *
+ * `canonical` is the rewritten scroll JSON and `mark` names the block and the
+ * character range. Returns true when the mark fits. A figure only accepts an
+ * empty range, and a title or paragraph mark has to sit inside the text.
+ * Returns false when the JSON cannot be parsed or the block is missing. Does
+ * not store the mark.
  */
 export function markFits(
   canonical: string,
@@ -82,9 +89,11 @@ export function markFits(
 }
 
 /**
- * Check the scroll's fields and write them back in canonical order. That order
- * matches the historical form, so an older content hash still names the same
- * writing.
+ * Check the scroll's fields and write them back in canonical order.
+ *
+ * `root` is the parsed JSON. Returns the canonical document, or null when a
+ * field is missing, extra, or out of range. That order matches the historical
+ * form, so an older content hash still names the same writing. Does not hash.
  */
 function compose(root: unknown): CanonicalDocument | null {
   if (!isRecord(root)) {
@@ -94,6 +103,8 @@ function compose(root: unknown): CanonicalDocument | null {
   const face = root.face;
   const keys = Object.keys(root);
   const withFace = face !== undefined;
+  // Face is optional. When it is present it sits between blocks and pageCount,
+  // which is the order older hashes already used for those scrolls.
   const expected = withFace
     ? ["blocks", "face", "pageCount", "runningHead", "thicknessMm", "title", "version"]
     : ["blocks", "pageCount", "runningHead", "thicknessMm", "title", "version"];
@@ -155,8 +166,12 @@ function compose(root: unknown): CanonicalDocument | null {
 }
 
 /**
- * Write one title, paragraph, or figure in canonical field order. Any other
- * kind, any extra field, an unknown plate, or a repeated block id is rejected.
+ * Write one title, paragraph, or figure in canonical field order.
+ *
+ * `block` is one parsed block, `pageCount` is the scroll's page count, and
+ * `ids` is the set of block ids already used. Returns the canonical block
+ * JSON, or null for any other kind, any extra field, an unknown plate, or a
+ * repeated block id. Remembers a new id in `ids`.
  */
 function writeBlock(block: unknown, pageCount: number, ids: Set<string>): string | null {
   if (!isRecord(block) || typeof block.kind !== "string") {
@@ -213,7 +228,12 @@ function writeBlock(block: unknown, pageCount: number, ids: Set<string>): string
 
 /**
  * Read a block's id and page, and remember the id so a later block cannot reuse
- * it. The id has to be a blk_ id, and the page has to fall inside the scroll.
+ * it.
+ *
+ * `block` is the parsed block, `pageCount` is the last page, and `ids` is the
+ * ids already seen. Returns the id and page, or null when the id is not a
+ * blk_ id, the id was already used, or the page falls outside the scroll.
+ * Adds a kept id to `ids`.
  */
 function readIdentity(block: Loose, pageCount: number, ids: Set<string>): { id: string; page: number } | null {
   if (typeof block.id !== "string" || !isBlockId(block.id) || ids.has(block.id)) {
@@ -230,14 +250,21 @@ function readIdentity(block: Loose, pageCount: number, ids: Set<string>): { id: 
 
 /**
  * A block id is the prefix blk_ followed by twelve hexadecimal digits.
+ *
+ * `id` is the candidate. Returns true when it matches that shape. Does not
+ * check uniqueness.
  */
 function isBlockId(id: string): boolean {
   return /^blk_[0-9a-f]{12}$/.test(id);
 }
 
 /**
- * Format a paper thickness for the canonical JSON, in millimetres. Only finite
- * values from 0.08 to 0.30, landing on a hundredth of a millimetre, are kept.
+ * Format a paper thickness for the canonical JSON, in millimetres.
+ *
+ * `value` is the parsed thickness. Returns the canonical decimal text, or null
+ * unless the value is finite, from 0.08 to 0.30, and lands on a hundredth of a
+ * millimetre. A tenth such as 0.30 is written as 0.3. Does not change the
+ * scroll.
  */
 function thicknessText(value: unknown): string | null {
   if (typeof value !== "number" || !Number.isFinite(value)) {
@@ -255,6 +282,9 @@ function thicknessText(value: unknown): string | null {
 /**
  * True when an object has exactly the expected keys, with nothing repeated and
  * nothing extra.
+ *
+ * `actual` is the keys found and `expected` is the required set. Returns true
+ * only when the two sets match. Does not check values.
  */
 function sameKeys(actual: string[], expected: string[]): boolean {
   if (actual.length !== expected.length) {
@@ -272,6 +302,8 @@ function sameKeys(actual: string[], expected: string[]): boolean {
 /**
  * Wrap a string in JSON quotes, escaping quotes, backslashes, and control
  * characters the way JSON requires.
+ *
+ * `value` is the raw string. Returns the quoted JSON text. Does not parse.
  */
 function quote(value: string): string {
   let out = '"';
@@ -315,8 +347,10 @@ function quote(value: string): string {
 }
 
 /**
- * The UTF-8 size of a string. The scroll limit is measured in bytes, so a long
- * character is not one unit.
+ * The UTF-8 size of a string.
+ *
+ * `value` is the text. Returns the byte length. The scroll limit is measured
+ * in bytes, so a long character is not one unit. Does not encode for storage.
  */
 function byteLength(value: string): number {
   return new TextEncoder().encode(value).length;
@@ -325,6 +359,9 @@ function byteLength(value: string): number {
 /**
  * True for a plain object. Null and arrays are not records, and are rejected as
  * scroll JSON.
+ *
+ * `value` is parsed JSON. Returns true only for a non-null object that is not
+ * an array. Does not inspect scroll fields.
  */
 function isRecord(value: unknown): value is Loose {
   return typeof value === "object" && value !== null && !Array.isArray(value);

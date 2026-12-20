@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { duplicatePieces, toggleSelection } from "../src/builder-edit.ts";
-import { farEnough, scatterSample } from "../src/builder-scatter.ts";
+import { farEnough, scatterArmLine, scatterSample } from "../src/builder-scatter.ts";
 import type { PlacedPiece } from "../src/builder-place.ts";
 
 const log: PlacedPiece = {
@@ -12,6 +12,9 @@ const log: PlacedPiece = {
   scale: [1, 1, 1],
 };
 
+/**
+ * Shift-click adds or drops one piece from the selection, and duplicate steps each copy aside without moving the original.
+ */
 test("shift-click toggles a piece and duplicate steps it aside", () => {
   assert.deepEqual(toggleSelection([0], 1), [0, 1]);
   assert.deepEqual(toggleSelection([0, 1], 0), [1]);
@@ -26,6 +29,19 @@ test("shift-click toggles a piece and duplicate steps it aside", () => {
   assert.deepEqual(log.position, [1, 0, -2]);
 });
 
+/**
+ * Arming scatter says whether it is ready, and the builder page posts that line.
+ */
+test("arming scatter says whether it is ready", () => {
+  assert.equal(scatterArmLine(true), "Scatter is ready.");
+  assert.equal(scatterArmLine(false), "Scatter is off.");
+  const page = readFileSync(new URL("../src/builder.ts", import.meta.url), "utf8");
+  assert.match(page, /scatterArmLine\(/);
+});
+
+/**
+ * A scatter dab is repeatable for the same seed, stays near the brush, varies scale and yaw, and skips crowded ground.
+ */
 test("a scatter dab stays near the brush, varies, and skips crowded ground", () => {
   const first = scatterSample(3, 1, 2, 2);
   assert.deepEqual(scatterSample(3, 1, 2, 2), first);
@@ -37,6 +53,9 @@ test("a scatter dab stays near the brush, varies, and skips crowded ground", () 
   assert.equal(farEnough(0, 0, [{ x: 3, z: 0 }], 1), true);
 });
 
+/**
+ * The builder page can select several pieces, copy them, and scatter.
+ */
 test("the builder can select several pieces, copy them, and scatter", () => {
   const page = readFileSync(new URL("../builder.html", import.meta.url), "utf8");
   const scene = readFileSync(new URL("../src/builder-scene.ts", import.meta.url), "utf8");

@@ -10,6 +10,7 @@ namespace Quoin;
 /// </summary>
 public static class CipherEnvelope
 {
+    /// <summary>Largest envelope JSON the routes will read, in UTF-8 bytes.</summary>
     public const int MaxBytes = 96 * 1024;
 
     private const int IvBytes = 12;
@@ -21,6 +22,9 @@ public static class CipherEnvelope
     /// Accept a draft envelope: version 1, a 12-byte iv, ciphertext, and one to
     /// eight wraps. The canonical JSON is what gets stored, so key order cannot change the row.
     /// </summary>
+    /// <param name="json">The posted body.</param>
+    /// <param name="canonical">The stored form on success, or an empty string on failure.</param>
+    /// <returns>True when every field is the expected shape and the canonical text fits in <see cref="MaxBytes"/>.</returns>
     public static bool TryDraft(string json, out string canonical)
     {
         canonical = "";
@@ -49,6 +53,7 @@ public static class CipherEnvelope
         foreach (var wrap in wraps.EnumerateArray())
         {
             count++;
+            // Eight wraps is the cap. A ninth, or a wrap that fails its own shape check, refuses the whole draft.
             if (count > 8 || !TryWrap(wrap, out var wrapJson))
             {
                 return false;
@@ -59,6 +64,7 @@ public static class CipherEnvelope
 
         if (count < 1)
         {
+            // A draft with no wrap cannot be opened by anyone, including the owner.
             return false;
         }
 
@@ -70,6 +76,9 @@ public static class CipherEnvelope
     /// Accept a sealed-link envelope. It has ciphertext, iv, and version, and no wraps.
     /// The link key travels in the URL fragment, which this object does not carry.
     /// </summary>
+    /// <param name="json">The envelope JSON.</param>
+    /// <param name="canonical">The stored form on success, or an empty string on failure.</param>
+    /// <returns>True when the object is a version-1 link envelope.</returns>
     public static bool TryLink(string json, out string canonical)
     {
         canonical = "";
@@ -91,6 +100,9 @@ public static class CipherEnvelope
     /// Accept a mark whose only field is an envelope in the sealed-link shape.
     /// The stored canonical form is that inner envelope, not the wrapper.
     /// </summary>
+    /// <param name="json">The posted mark body.</param>
+    /// <param name="canonical">The inner link envelope on success, or an empty string on failure.</param>
+    /// <returns>True when the body is exactly one envelope object in the link shape.</returns>
     public static bool TryMark(string json, out string canonical)
     {
         canonical = "";
@@ -116,6 +128,9 @@ public static class CipherEnvelope
     /// <summary>
     /// Parse one JSON object under the size cap. Comments are refused so they cannot hide bytes the hash would miss.
     /// </summary>
+    /// <param name="json">The candidate JSON.</param>
+    /// <param name="root">A clone of the root object on success.</param>
+    /// <returns>True when the text is one JSON object no larger than <see cref="MaxBytes"/>.</returns>
     private static bool TryRoot(string json, out JsonElement root)
     {
         root = default;
@@ -136,6 +151,7 @@ public static class CipherEnvelope
                 return false;
             }
 
+            // Clone so the element stays valid after the document is disposed.
             root = document.RootElement.Clone();
             return true;
         }
@@ -148,6 +164,9 @@ public static class CipherEnvelope
     /// <summary>
     /// Accept one wrap object from the client. A wrap binds the content key to a single public id.
     /// </summary>
+    /// <param name="json">The wrap JSON.</param>
+    /// <param name="canonical">The stored wrap on success, or an empty string on failure.</param>
+    /// <returns>True when the wrap has the four expected fields in canonical form.</returns>
     public static bool TryWrap(string json, out string canonical)
     {
         canonical = "";
@@ -163,6 +182,9 @@ public static class CipherEnvelope
     /// Check a wrap's ciphertext, iv, ephemeral public key, and bare public id.
     /// The id is stored without dashes, and a dashed id is rejected so the two spellings cannot both be stored.
     /// </summary>
+    /// <param name="wrap">One wrap element from a draft or a seal body.</param>
+    /// <param name="canonical">The stored wrap on success, or an empty string on failure.</param>
+    /// <returns>True when every field is the expected shape.</returns>
     private static bool TryWrap(JsonElement wrap, out string canonical)
     {
         canonical = "";
@@ -180,6 +202,7 @@ public static class CipherEnvelope
             || epkElement.ValueKind != JsonValueKind.String
             || !BytesCodec.TryBase64Url(epkElement.GetString() ?? "", SpkiBytes, out _))
         {
+            // The ephemeral key must be a 91-byte P-256 SPKI in canonical base64url. The server does not import it.
             return false;
         }
 
@@ -189,6 +212,7 @@ public static class CipherEnvelope
             || publicId.Length != 16
             || (idElement.GetString() ?? "").Contains('-', StringComparison.Ordinal))
         {
+            // Dashes are for the screen. Storing both spellings would let one traveler appear as two.
             return false;
         }
 
@@ -209,6 +233,8 @@ public static class CipherEnvelope
     /// <summary>
     /// Version must be the JSON number 1, not a string and not 1.0.
     /// </summary>
+    /// <param name="root">The envelope object.</param>
+    /// <returns>True when the raw JSON of <c>v</c> is exactly <c>1</c>.</returns>
     private static bool TryVersion(JsonElement root)
     {
         if (!root.TryGetProperty("v", out var version))
@@ -223,6 +249,9 @@ public static class CipherEnvelope
     /// <summary>
     /// The iv is canonical base64url of 12 bytes, the AES-GCM nonce length.
     /// </summary>
+    /// <param name="root">The envelope or wrap object.</param>
+    /// <param name="iv">The iv text on success, or an empty string on failure.</param>
+    /// <returns>True when the iv is present, a string, and canonical base64url of 12 bytes.</returns>
     private static bool TryIv(JsonElement root, out string iv)
     {
         iv = "";
@@ -238,6 +267,9 @@ public static class CipherEnvelope
     /// <summary>
     /// Ciphertext is canonical base64url. The length includes the 16-byte tag and stops at 64 KiB of payload.
     /// </summary>
+    /// <param name="root">The envelope or wrap object.</param>
+    /// <param name="ciphertext">The ciphertext text on success, or an empty string on failure.</param>
+    /// <returns>True when the ciphertext is canonical base64url whose decoded length is in range.</returns>
     private static bool TryCipher(JsonElement root, out string ciphertext)
     {
         ciphertext = "";
@@ -253,6 +285,10 @@ public static class CipherEnvelope
     /// <summary>
     /// Write a draft envelope with keys in a fixed order and the wraps already canonical.
     /// </summary>
+    /// <param name="ciphertext">Canonical ciphertext text.</param>
+    /// <param name="iv">Canonical iv text.</param>
+    /// <param name="wraps">Canonical wrap objects, in the order the client sent them.</param>
+    /// <returns>The stored draft JSON.</returns>
     private static string WriteDraft(string ciphertext, string iv, List<string> wraps)
     {
         var sb = new StringBuilder();
@@ -278,6 +314,9 @@ public static class CipherEnvelope
     /// <summary>
     /// Write a link envelope with keys in a fixed order.
     /// </summary>
+    /// <param name="ciphertext">Canonical ciphertext text.</param>
+    /// <param name="iv">Canonical iv text.</param>
+    /// <returns>The stored link JSON.</returns>
     private static string WriteLink(string ciphertext, string iv)
     {
         var sb = new StringBuilder();
@@ -292,6 +331,9 @@ public static class CipherEnvelope
     /// <summary>
     /// True when the object has each named key once and no others. Extra fields would be stored and could change the bytes.
     /// </summary>
+    /// <param name="element">The JSON object to inspect.</param>
+    /// <param name="keys">The exact key set.</param>
+    /// <returns>True when the names match and none is repeated.</returns>
     private static bool HasExactKeys(JsonElement element, params string[] keys)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);

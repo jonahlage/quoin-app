@@ -6,6 +6,12 @@ namespace Quoin;
 /// <summary>
 /// What the owner sends to seal a scroll: how long the link lasts, the hash, the booklet size, and the two cipher objects.
 /// </summary>
+/// <param name="Days">How many days the proof link stays live, from 1 to 30. Omitted days become 7.</param>
+/// <param name="ContentHash">64 lowercase hex characters the client claims for the sealed document.</param>
+/// <param name="PageCount">Booklet size: 4, 8, or 16.</param>
+/// <param name="ThicknessMm">Paper thickness in millimetres, from 0.08 to 0.30.</param>
+/// <param name="Envelope">The sealed-link cipher envelope in canonical form.</param>
+/// <param name="LinkWrap">The owner's wrap of the link key, in canonical form.</param>
 public sealed record SealRequest(
     int Days,
     string ContentHash,
@@ -23,6 +29,9 @@ public static class SealRequests
     /// Read a seal body. Days defaults to 7 when omitted and must be 1 through 30 when present.
     /// The envelope and the link wrap are stored in their canonical cipher form.
     /// </summary>
+    /// <param name="json">The posted body.</param>
+    /// <param name="request">The parsed request on success. On failure the fields are zero or empty.</param>
+    /// <returns>True when every required field is present, no extra field is present, and the cipher objects canonicalize.</returns>
     public static bool TryParse(string json, out SealRequest request)
     {
         request = new SealRequest(0, "", 0, 0, "", "");
@@ -46,6 +55,7 @@ public static class SealRequests
             var seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (var property in document.RootElement.EnumerateObject())
             {
+                // A repeated name or an unknown name would let two readings of the same body disagree.
                 if (!seen.Add(property.Name))
                 {
                     return false;
@@ -123,6 +133,9 @@ public static class SealRequests
     /// <summary>
     /// A whole number of days from 1 to 30. The link expires that many days after the seal.
     /// </summary>
+    /// <param name="element">The days value.</param>
+    /// <param name="days">The parsed day count on success.</param>
+    /// <returns>True when the value is a whole number from 1 to 30.</returns>
     private static bool TryDays(JsonElement element, out int days)
     {
         days = 0;
@@ -137,6 +150,9 @@ public static class SealRequests
     /// <summary>
     /// Page count must be a signature Quoin prints: 4, 8, or 16.
     /// </summary>
+    /// <param name="element">The pageCount value.</param>
+    /// <param name="pageCount">The parsed count on success.</param>
+    /// <returns>True when the value is 4, 8, or 16.</returns>
     private static bool TryPageCount(JsonElement element, out int pageCount)
     {
         pageCount = 0;
@@ -151,6 +167,10 @@ public static class SealRequests
     /// <summary>
     /// Read a non-negative integer with no sign, fraction, exponent, or leading zero.
     /// </summary>
+    /// <param name="element">The JSON number.</param>
+    /// <param name="maxDigits">The most digits accepted.</param>
+    /// <param name="value">The parsed integer on success.</param>
+    /// <returns>True when the raw text is digits only and parses.</returns>
     private static bool TryWhole(JsonElement element, int maxDigits, out int value)
     {
         value = 0;
@@ -184,6 +204,9 @@ public static class SealRequests
     /// <summary>
     /// Paper thickness in millimetres, the same 0.08 to 0.30 range the document allows.
     /// </summary>
+    /// <param name="element">The thicknessMm value.</param>
+    /// <param name="thickness">The parsed thickness on success.</param>
+    /// <returns>True when the number is inside the allowed range.</returns>
     private static bool TryThickness(JsonElement element, out decimal thickness)
     {
         thickness = 0;
@@ -198,6 +221,8 @@ public static class SealRequests
     /// <summary>
     /// True when every character is a lowercase hex digit. The content hash is compared in that form.
     /// </summary>
+    /// <param name="value">The claimed hash text.</param>
+    /// <returns>True when every character is 0-9 or a-f.</returns>
     private static bool IsLowerHex(string value)
     {
         foreach (var c in value)

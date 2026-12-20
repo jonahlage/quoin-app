@@ -10,6 +10,7 @@ namespace Quoin;
 /// </summary>
 public static class TestFriend
 {
+    /// <summary>The note shown beside the test friend's public id.</summary>
     public const string Note = "Test friend";
 
     private static string _publicId = "";
@@ -17,6 +18,8 @@ public static class TestFriend
     /// <summary>
     /// Whether the test friend routes should answer. An explicit false wins, then an explicit true, then a localhost origin.
     /// </summary>
+    /// <param name="configuration">Host configuration. Reads Quoin:TestFriend and Quoin:PasskeyOrigin.</param>
+    /// <returns>True when the shortcut is allowed to answer.</returns>
     public static bool Enabled(IConfiguration configuration)
     {
         var flag = configuration["Quoin:TestFriend"];
@@ -31,6 +34,7 @@ public static class TestFriend
         }
 
         var origin = configuration["Quoin:PasskeyOrigin"] ?? "";
+        // Default on only for a cabin served from this machine.
         return origin.Contains("localhost", StringComparison.OrdinalIgnoreCase)
             || origin.Contains("127.0.0.1", StringComparison.OrdinalIgnoreCase);
     }
@@ -43,6 +47,8 @@ public static class TestFriend
     /// <summary>
     /// True when the dashed or bare id is this cabin's test friend.
     /// </summary>
+    /// <param name="publicId">A dashed or bare public id from a letter.</param>
+    /// <returns>True when the id parses and matches the test friend created by <see cref="Ensure"/>.</returns>
     public static bool IsMatch(string publicId)
     {
         return _publicId.Length > 0 && PublicId.TryBare(publicId, out var bare) && bare == _publicId;
@@ -51,6 +57,10 @@ public static class TestFriend
     /// <summary>
     /// Create the test friend's identity on first use. The owner hash is fixed so a restarted process finds the same row.
     /// </summary>
+    /// <param name="identities">The identity store that holds the test friend's public keys.</param>
+    /// <remarks>
+    /// The owner hash is SHA-256 of a fixed label, not a desk cookie. Fresh keys are generated only when that row is missing.
+    /// </remarks>
     public static void Ensure(IdentityStore identities)
     {
         var owner = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("quoin-test-friend"))).ToLowerInvariant();
@@ -70,6 +80,7 @@ public static class TestFriend
     /// <summary>
     /// JSON for the test-friend route: the dashed public id and the fixed note.
     /// </summary>
+    /// <returns>JSON with publicId and note. Call only after <see cref="Ready"/> is true.</returns>
     public static string Body()
     {
         var sb = new StringBuilder();

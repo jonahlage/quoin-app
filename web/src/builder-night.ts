@@ -1,13 +1,35 @@
 export const NIGHT_STORAGE = "quoin-builder-night";
 
-/** Night stays on only when this browser stored it as on. A missing value is daylight. */
+/**
+ * Decide whether night should start on.
+ *
+ * `stored` is the value this browser saved, or null when nothing was saved.
+ * Returns true only when that value is exactly `on`. A missing value is
+ * daylight. Does not read or write storage.
+ */
 export function nightOn(stored: string | null): boolean {
   return stored === "on";
 }
 
-/** Stores night as on or off for the next visit. */
+/**
+ * The storage value for night.
+ *
+ * `on` is whether night should stay on for the next visit. Returns `on` or
+ * `off`. Does not write storage.
+ */
 export function nightValue(on: boolean): string {
   return on ? "on" : "off";
+}
+
+/**
+ * The line after night is switched.
+ *
+ * `on` is true when night just came on. Returns the note that names the sky.
+ * Opening the builder stays quiet, so only a click or the N key uses this.
+ * Does not change the sky.
+ */
+export function nightLine(on: boolean): string {
+  return on ? "Night." : "Day.";
 }
 
 /** The sky color, fog color, moonlight, and star count for one time of day. */
@@ -19,8 +41,11 @@ export type NightLook = {
 };
 
 /**
- * Night is a dark sky with stars and stronger moonlight. Day is the pale blue yard
- * with the stars hidden.
+ * The sky, fog, moonlight, and star count for day or night.
+ *
+ * `on` is true for night. Returns a dark sky with stars and stronger
+ * moonlight, or the pale blue yard with the stars hidden. Does not change
+ * the scene.
  */
 export function nightLook(on: boolean): NightLook {
   if (on) {
@@ -30,15 +55,20 @@ export function nightLook(on: boolean): NightLook {
 }
 
 /**
- * Places stars on the upper part of a dome. The seed is fixed, so the night sky does
- * not reshuffle between visits.
+ * Place stars on the upper part of a dome.
+ *
+ * `count` is how many stars to place and `radius` is the dome radius. Returns
+ * packed x, y, z positions. The seed is fixed, so the night sky does not
+ * reshuffle between visits. Does not add the stars to a scene.
  */
 export function starField(count: number, radius: number): Float32Array {
   const positions = new Float32Array(count * 3);
   let seed = 17;
   /**
-   * Advances the fixed star seed and returns the next fraction in the same order every
-   * visit.
+   * Advance the fixed star seed and return the next fraction.
+   *
+   * Takes no parameters. Returns a value from zero up to one, in the same
+   * order every visit. Updates the closed-over seed.
    */
   const rand = (): number => {
     seed = (seed * 16807) % 2147483647;
@@ -46,6 +76,8 @@ export function starField(count: number, radius: number): Float32Array {
   };
   for (let i = 0; i < count; i += 1) {
     const theta = rand() * Math.PI * 2;
+    // Keep stars on the upper dome. A rise of at least 0.25 leaves the yard
+    // horizon clear, and the ring radius follows from that height.
     const rise = 0.25 + rand() * 0.75;
     const ring = Math.sqrt(Math.max(0, 1 - rise * rise));
     positions[i * 3] = radius * ring * Math.cos(theta);

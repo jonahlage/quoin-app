@@ -9,15 +9,28 @@ using Xunit;
 
 namespace Quoin.Tests;
 
+/// <summary>
+/// HTTP tests for drafts, seals, passkeys, letters, and sign-out. One shared factory hosts the API against a throwaway sqlite file.
+/// </summary>
 public sealed partial class ShellTests : IClassFixture<ApiFactory>
 {
     private readonly ApiFactory _factory;
 
+    /// <summary>
+    /// Keep the shared factory for the life of this test class.
+    /// </summary>
+    /// <param name="factory">The class fixture that owns the throwaway database.</param>
     public ShellTests(ApiFactory factory)
     {
         _factory = factory;
     }
 
+    /// <summary>
+    /// A missing draft, a wrong desk, and a missing cookie all return the same not-found body, so a caller cannot tell those cases apart.
+    /// </summary>
+    /// <remarks>
+    /// Side effects: creates one draft on the shared factory database.
+    /// </remarks>
     [Fact]
     public async Task Wrong_desk_gets_the_same_not_found_body_as_a_missing_draft()
     {
@@ -57,6 +70,12 @@ public sealed partial class ShellTests : IClassFixture<ApiFactory>
         AssertSecurityHeaders(wrong);
     }
 
+    /// <summary>
+    /// Health is ok and carries the cabin security headers.
+    /// </summary>
+    /// <remarks>
+    /// Side effects: GET <c>/health</c>.
+    /// </remarks>
     [Fact]
     public async Task Security_headers_are_present()
     {
@@ -67,6 +86,12 @@ public sealed partial class ShellTests : IClassFixture<ApiFactory>
         AssertSecurityHeaders(response);
     }
 
+    /// <summary>
+    /// A POST without <c>X-Quoin-Request</c> is a bad request and sets no cookie.
+    /// </summary>
+    /// <remarks>
+    /// Side effects: POST <c>/drafts</c> with no header.
+    /// </remarks>
     [Fact]
     public async Task Post_without_request_header_is_rejected()
     {
@@ -78,6 +103,12 @@ public sealed partial class ShellTests : IClassFixture<ApiFactory>
         AssertSecurityHeaders(response);
     }
 
+    /// <summary>
+    /// The raw desk cookie is never written to sqlite or the request log. Rows store only the hash.
+    /// </summary>
+    /// <remarks>
+    /// Side effects: creates two drafts on one desk.
+    /// </remarks>
     [Fact]
     public async Task Desk_cookie_is_not_stored_in_sqlite()
     {
@@ -104,6 +135,12 @@ public sealed partial class ShellTests : IClassFixture<ApiFactory>
         Assert.DoesNotContain(cookie, logged, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// A document with a figure canonicalizes, a plaintext save is refused, and an encrypted save round-trips without storing plaintext.
+    /// </summary>
+    /// <remarks>
+    /// Side effects: creates a draft and saves an encrypted envelope.
+    /// </remarks>
     [Fact]
     public async Task Valid_document_with_a_figure_round_trips_in_canonical_form()
     {
@@ -154,6 +191,12 @@ public sealed partial class ShellTests : IClassFixture<ApiFactory>
         AssertSecurityHeaders(saved);
     }
 
+    /// <summary>
+    /// Each named plate canonicalizes. The last plate is saved encrypted and the plaintext title is not stored.
+    /// </summary>
+    /// <remarks>
+    /// Side effects: creates a draft and saves one encrypted envelope.
+    /// </remarks>
     [Fact]
     public async Task Each_named_plate_is_accepted()
     {
@@ -181,6 +224,12 @@ public sealed partial class ShellTests : IClassFixture<ApiFactory>
         AssertTextAbsent(DatabasePath, "Plates");
     }
 
+    /// <summary>
+    /// HTML-looking text is kept as text. The encrypted save does not store the script or the italic markup in sqlite.
+    /// </summary>
+    /// <remarks>
+    /// Side effects: creates a draft and saves an encrypted envelope.
+    /// </remarks>
     [Fact]
     public async Task Html_looking_text_is_stored_and_returned_unchanged()
     {
@@ -212,6 +261,12 @@ public sealed partial class ShellTests : IClassFixture<ApiFactory>
         AssertTextAbsent(DatabasePath, "<i>x</i>");
     }
 
+    /// <summary>
+    /// A body larger than <see cref="DocumentJson.MaxBytes"/> is refused and the draft is unchanged.
+    /// </summary>
+    /// <remarks>
+    /// Side effects: creates a draft and attempts a save.
+    /// </remarks>
     [Fact]
     public async Task Oversized_json_is_rejected_and_writes_nothing()
     {
@@ -240,6 +295,12 @@ public sealed partial class ShellTests : IClassFixture<ApiFactory>
         await AssertRejected(client, id, cookie, body);
     }
 
+    /// <summary>
+    /// A block on a page past the page count is refused and writes nothing.
+    /// </summary>
+    /// <remarks>
+    /// Side effects: creates a draft and attempts a save.
+    /// </remarks>
     [Fact]
     public async Task Bad_page_is_rejected_and_writes_nothing()
     {
@@ -253,6 +314,12 @@ public sealed partial class ShellTests : IClassFixture<ApiFactory>
         await AssertRejected(client, id, cookie, json);
     }
 
+    /// <summary>
+    /// An unknown plate name is refused and writes nothing.
+    /// </summary>
+    /// <remarks>
+    /// Side effects: creates a draft and attempts a save.
+    /// </remarks>
     [Fact]
     public async Task Unknown_plate_is_rejected_and_writes_nothing()
     {
@@ -266,6 +333,12 @@ public sealed partial class ShellTests : IClassFixture<ApiFactory>
         await AssertRejected(client, id, cookie, json);
     }
 
+    /// <summary>
+    /// Documents that break page count, version, thickness, field length, block id, or JSON shape are refused and write nothing.
+    /// </summary>
+    /// <remarks>
+    /// Side effects: creates a draft and attempts many saves.
+    /// </remarks>
     [Fact]
     public async Task Other_invalid_documents_are_rejected_and_write_nothing()
     {
@@ -328,6 +401,12 @@ public sealed partial class ShellTests : IClassFixture<ApiFactory>
         }
     }
 
+    /// <summary>
+    /// Maximum field lengths, 16 pages, 0.30 mm thickness, and 64 blocks all canonicalize. Thickness 0.30 is stored as 0.3.
+    /// </summary>
+    /// <remarks>
+    /// Side effects: none beyond in-memory canonicalize.
+    /// </remarks>
     [Fact]
     public Task Boundary_values_are_stored()
     {
@@ -376,6 +455,12 @@ public sealed partial class ShellTests : IClassFixture<ApiFactory>
         return Task.CompletedTask;
     }
 
+    /// <summary>
+    /// A wrong desk and a missing draft both return the same not-found body, and the owner's row is unchanged.
+    /// </summary>
+    /// <remarks>
+    /// Side effects: creates a draft and attempts two saves.
+    /// </remarks>
     [Fact]
     public async Task Wrong_desk_cannot_save()
     {
@@ -403,6 +488,12 @@ public sealed partial class ShellTests : IClassFixture<ApiFactory>
         Assert.DoesNotContain(id, wrongBody, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// A save without the request header is a bad request and leaves the draft unchanged.
+    /// </summary>
+    /// <remarks>
+    /// Side effects: creates a draft and attempts a save.
+    /// </remarks>
     [Fact]
     public async Task Save_without_request_header_writes_nothing()
     {
@@ -423,6 +514,12 @@ public sealed partial class ShellTests : IClassFixture<ApiFactory>
         AssertSecurityHeaders(response);
     }
 
+    /// <summary>
+    /// Listing drafts without a cookie, or with a malformed cookie, is not found and creates no desk.
+    /// </summary>
+    /// <remarks>
+    /// Side effects: GET <c>/drafts</c> twice. Draft count must stay the same.
+    /// </remarks>
     [Fact]
     public async Task List_without_a_cookie_is_not_found_and_creates_nothing()
     {
@@ -445,6 +542,12 @@ public sealed partial class ShellTests : IClassFixture<ApiFactory>
         Assert.Equal(before, CountDrafts(DatabasePath));
     }
 
+    /// <summary>
+    /// The desk list returns ids and envelopes for that desk only, newest first, with no plaintext titles or bodies.
+    /// </summary>
+    /// <remarks>
+    /// Side effects: creates drafts on two desks, saves encrypted sheets, and pins updated_at for sort order.
+    /// </remarks>
     [Fact]
     public async Task Desk_list_is_ids_and_titles_for_that_desk_only()
     {
@@ -507,6 +610,7 @@ public sealed partial class ShellTests : IClassFixture<ApiFactory>
             Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
         }
 
+        // Pin stamps so the newer draft sorts first and the two older drafts tie, then sort by id.
         SetUpdatedAt(DatabasePath, newer, "2020-01-03T00:00:00Z");
         SetUpdatedAt(DatabasePath, olderA, "2020-01-01T00:00:00Z");
         SetUpdatedAt(DatabasePath, olderB, "2020-01-01T00:00:00Z");
@@ -583,6 +687,12 @@ public sealed partial class ShellTests : IClassFixture<ApiFactory>
         AssertSecurityHeaders(listed);
     }
 
+    /// <summary>
+    /// Elegant and medieval faces canonicalize with <c>face</c> between <c>blocks</c> and <c>pageCount</c>.
+    /// </summary>
+    /// <remarks>
+    /// Side effects: none beyond in-memory canonicalize.
+    /// </remarks>
     [Fact]
     public Task Elegant_and_medieval_canonicalize_with_face_between_blocks_and_page_count()
     {
@@ -610,6 +720,12 @@ public sealed partial class ShellTests : IClassFixture<ApiFactory>
         return Task.CompletedTask;
     }
 
+    /// <summary>
+    /// A document with no face keeps the older canonical string and does not invent a face field.
+    /// </summary>
+    /// <remarks>
+    /// Side effects: none.
+    /// </remarks>
     [Fact]
     public Task A_document_without_face_keeps_the_old_canonical_string()
     {
@@ -622,6 +738,12 @@ public sealed partial class ShellTests : IClassFixture<ApiFactory>
         return Task.CompletedTask;
     }
 
+    /// <summary>
+    /// Typed, empty, and script faces, and an extra field beside a valid face, are refused and write nothing.
+    /// </summary>
+    /// <remarks>
+    /// Side effects: creates a draft and attempts saves.
+    /// </remarks>
     [Fact]
     public async Task Typed_empty_and_script_faces_are_rejected_and_write_nothing()
     {
@@ -643,6 +765,12 @@ public sealed partial class ShellTests : IClassFixture<ApiFactory>
         }
     }
 
+    /// <summary>
+    /// Delete without a cookie, with a malformed cookie, with a bad id, or without the request header writes nothing.
+    /// </summary>
+    /// <remarks>
+    /// Side effects: creates a draft and attempts deletes that must fail.
+    /// </remarks>
     [Fact]
     public async Task Delete_without_a_cookie_is_not_found_and_creates_nothing()
     {
@@ -684,6 +812,12 @@ public sealed partial class ShellTests : IClassFixture<ApiFactory>
         Assert.Equal(HttpStatusCode.OK, still.StatusCode);
     }
 
+    /// <summary>
+    /// One desk cannot delete another desk's draft. The missing-id body matches, and both drafts remain.
+    /// </summary>
+    /// <remarks>
+    /// Side effects: creates two drafts and attempts a cross-desk delete.
+    /// </remarks>
     [Fact]
     public async Task One_desk_cannot_delete_another_desks_draft()
     {
@@ -717,6 +851,12 @@ public sealed partial class ShellTests : IClassFixture<ApiFactory>
         Assert.Equal(HttpStatusCode.OK, otherStill.StatusCode);
     }
 
+    /// <summary>
+    /// The owner can delete a draft. The sealed proof stays readable, and plaintext is not stored or logged.
+    /// </summary>
+    /// <remarks>
+    /// Side effects: saves an encrypted draft, seals it, and deletes the draft row.
+    /// </remarks>
     [Fact]
     public async Task Owner_delete_removes_the_draft_row_and_leaves_the_sealed_proof()
     {
@@ -793,8 +933,21 @@ public sealed partial class ShellTests : IClassFixture<ApiFactory>
         AssertSecurityHeaders(deleted);
     }
 
+    /// <summary>
+    /// Path of the shared factory database, read from the draft store.
+    /// </summary>
     private string DatabasePath => _factory.Services.GetRequiredService<DraftStore>().DatabasePath;
 
+    /// <summary>
+    /// PUT a document that must be refused, and assert the draft row is unchanged.
+    /// </summary>
+    /// <param name="client">The HTTP client.</param>
+    /// <param name="id">The draft id.</param>
+    /// <param name="cookie">The desk cookie.</param>
+    /// <param name="json">The body that must be rejected.</param>
+    /// <remarks>
+    /// Side effects: PUT the draft. The row must stay as it was.
+    /// </remarks>
     private async Task AssertRejected(HttpClient client, string id, string cookie, string json)
     {
         var before = ReadSnapshot(DatabasePath, id);
@@ -807,6 +960,15 @@ public sealed partial class ShellTests : IClassFixture<ApiFactory>
         Assert.Equal(before, ReadSnapshot(DatabasePath, id));
     }
 
+    /// <summary>
+    /// PUT a draft body.
+    /// </summary>
+    /// <param name="client">The HTTP client.</param>
+    /// <param name="id">The draft id.</param>
+    /// <param name="cookie">The desk cookie, or empty to omit it.</param>
+    /// <param name="json">The request body.</param>
+    /// <param name="requestHeader">True to send <c>X-Quoin-Request</c>.</param>
+    /// <returns>The HTTP response. The caller disposes it.</returns>
     private static async Task<HttpResponseMessage> PutDraft(
         HttpClient client,
         string id,
@@ -829,6 +991,14 @@ public sealed partial class ShellTests : IClassFixture<ApiFactory>
         return await client.SendAsync(request);
     }
 
+    /// <summary>
+    /// DELETE a draft.
+    /// </summary>
+    /// <param name="client">The HTTP client.</param>
+    /// <param name="id">The draft id, which may be malformed.</param>
+    /// <param name="cookie">The desk cookie, or null to omit it.</param>
+    /// <param name="requestHeader">True to send <c>X-Quoin-Request</c>.</param>
+    /// <returns>The HTTP response. The caller disposes it.</returns>
     private static async Task<HttpResponseMessage> DeleteDraft(
         HttpClient client,
         string id,
@@ -849,6 +1019,13 @@ public sealed partial class ShellTests : IClassFixture<ApiFactory>
         return await client.SendAsync(request);
     }
 
+    /// <summary>
+    /// GET one draft with a desk cookie.
+    /// </summary>
+    /// <param name="client">The HTTP client.</param>
+    /// <param name="id">The draft id.</param>
+    /// <param name="cookie">The desk cookie.</param>
+    /// <returns>The HTTP response. The caller disposes it.</returns>
     private static async Task<HttpResponseMessage> GetDraft(HttpClient client, string id, string cookie)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, "/drafts/" + id);
@@ -856,6 +1033,12 @@ public sealed partial class ShellTests : IClassFixture<ApiFactory>
         return await client.SendAsync(request);
     }
 
+    /// <summary>
+    /// Read title, document, and updated_at for one draft.
+    /// </summary>
+    /// <param name="databasePath">The sqlite file.</param>
+    /// <param name="id">The draft id.</param>
+    /// <returns>The snapshot.</returns>
     private static DraftSnapshot ReadSnapshot(string databasePath, string id)
     {
         using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
@@ -877,6 +1060,12 @@ public sealed partial class ShellTests : IClassFixture<ApiFactory>
         return new DraftSnapshot(reader.GetString(0), reader.GetString(1), reader.GetString(2));
     }
 
+    /// <summary>
+    /// Count non-overlapping occurrences of <paramref name="needle"/> in <paramref name="haystack"/>.
+    /// </summary>
+    /// <param name="haystack">The text to search.</param>
+    /// <param name="needle">The substring to count.</param>
+    /// <returns>The occurrence count.</returns>
     private static int CountOf(string haystack, string needle)
     {
         var count = 0;
@@ -890,8 +1079,20 @@ public sealed partial class ShellTests : IClassFixture<ApiFactory>
         return count;
     }
 
+    /// <summary>
+    /// Title, document JSON, and updated_at of one draft row.
+    /// </summary>
+    /// <param name="Title">The stored title. Encrypted drafts store an empty title.</param>
+    /// <param name="Document">The stored document or envelope JSON.</param>
+    /// <param name="UpdatedAt">The updated_at stamp.</param>
     private sealed record DraftSnapshot(string Title, string Document, string UpdatedAt);
 
+    /// <summary>
+    /// POST a new draft, optionally on an existing desk cookie.
+    /// </summary>
+    /// <param name="client">The HTTP client.</param>
+    /// <param name="cookie">An existing desk cookie, or null to let the server issue one.</param>
+    /// <returns>The HTTP response. The caller disposes it.</returns>
     private static async Task<HttpResponseMessage> PostDraft(HttpClient client, string? cookie = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, "/drafts");
@@ -905,6 +1106,12 @@ public sealed partial class ShellTests : IClassFixture<ApiFactory>
         return await client.SendAsync(request);
     }
 
+    /// <summary>
+    /// GET the draft list, optionally with a desk cookie.
+    /// </summary>
+    /// <param name="client">The HTTP client.</param>
+    /// <param name="cookie">The desk cookie, or null to omit it.</param>
+    /// <returns>The HTTP response. The caller disposes it.</returns>
     private static async Task<HttpResponseMessage> GetDraftList(HttpClient client, string? cookie)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, "/drafts");
@@ -916,6 +1123,12 @@ public sealed partial class ShellTests : IClassFixture<ApiFactory>
         return await client.SendAsync(request);
     }
 
+    /// <summary>
+    /// Build a one-paragraph document JSON string.
+    /// </summary>
+    /// <param name="title">The document title.</param>
+    /// <param name="text">The paragraph text.</param>
+    /// <returns>Document JSON.</returns>
     private static string Sheet(string title, string text)
     {
         return "{\"blocks\":[{\"id\":\"blk_0123456789ab\",\"kind\":\"paragraph\",\"page\":1,\"text\":\""
@@ -925,6 +1138,11 @@ public sealed partial class ShellTests : IClassFixture<ApiFactory>
             + "\",\"version\":1}";
     }
 
+    /// <summary>
+    /// Count draft rows.
+    /// </summary>
+    /// <param name="databasePath">The sqlite file.</param>
+    /// <returns>The draft count.</returns>
     private static long CountDrafts(string databasePath)
     {
         using var connection = OpenDatabase(databasePath);
@@ -933,6 +1151,11 @@ public sealed partial class ShellTests : IClassFixture<ApiFactory>
         return (long)command.ExecuteScalar()!;
     }
 
+    /// <summary>
+    /// Count edition rows.
+    /// </summary>
+    /// <param name="databasePath">The sqlite file.</param>
+    /// <returns>The edition count.</returns>
     private static long CountEditions(string databasePath)
     {
         using var connection = OpenDatabase(databasePath);
@@ -941,6 +1164,12 @@ public sealed partial class ShellTests : IClassFixture<ApiFactory>
         return (long)command.ExecuteScalar()!;
     }
 
+    /// <summary>
+    /// Read draft_id for one edition. Null means the draft was deleted.
+    /// </summary>
+    /// <param name="databasePath">The sqlite file.</param>
+    /// <param name="editionId">The edition id.</param>
+    /// <returns>The draft id, or null.</returns>
     private static string? EditionDraftId(string databasePath, string editionId)
     {
         using var connection = OpenDatabase(databasePath);
@@ -952,6 +1181,15 @@ public sealed partial class ShellTests : IClassFixture<ApiFactory>
         return value is DBNull ? null : (string)value!;
     }
 
+    /// <summary>
+    /// Pin created_at on one draft so rotation tests can assert a stable order.
+    /// </summary>
+    /// <param name="databasePath">The sqlite file.</param>
+    /// <param name="id">The draft id.</param>
+    /// <param name="createdAt">The stamp to write.</param>
+    /// <remarks>
+    /// Side effects: updates one drafts row.
+    /// </remarks>
     private static void SetCreatedAt(string databasePath, string id, string createdAt)
     {
         using var connection = OpenDatabase(databasePath);
@@ -962,6 +1200,15 @@ public sealed partial class ShellTests : IClassFixture<ApiFactory>
         Assert.Equal(1, command.ExecuteNonQuery());
     }
 
+    /// <summary>
+    /// Pin updated_at on one draft so list-order tests can assert newest first.
+    /// </summary>
+    /// <param name="databasePath">The sqlite file.</param>
+    /// <param name="id">The draft id.</param>
+    /// <param name="updatedAt">The stamp to write.</param>
+    /// <remarks>
+    /// Side effects: updates one drafts row.
+    /// </remarks>
     private static void SetUpdatedAt(string databasePath, string id, string updatedAt)
     {
         using var connection = OpenDatabase(databasePath);
@@ -972,6 +1219,11 @@ public sealed partial class ShellTests : IClassFixture<ApiFactory>
         Assert.Equal(1, command.ExecuteNonQuery());
     }
 
+    /// <summary>
+    /// Open the factory database for a helper query.
+    /// </summary>
+    /// <param name="databasePath">The sqlite file.</param>
+    /// <returns>An open connection. The caller disposes it.</returns>
     private static SqliteConnection OpenDatabase(string databasePath)
     {
         var connection = new SqliteConnection(new SqliteConnectionStringBuilder
@@ -984,6 +1236,11 @@ public sealed partial class ShellTests : IClassFixture<ApiFactory>
         return connection;
     }
 
+    /// <summary>
+    /// Read the desk cookie from Set-Cookie and check the flags the cabin issues.
+    /// </summary>
+    /// <param name="response">A response that must set exactly one cookie.</param>
+    /// <returns>The raw desk cookie value.</returns>
     private static string RequireCookie(HttpResponseMessage response)
     {
         var header = Assert.Single(response.Headers.GetValues("Set-Cookie"));
@@ -996,6 +1253,7 @@ public sealed partial class ShellTests : IClassFixture<ApiFactory>
         Assert.Contains(parts, part => part.Equals("httponly", StringComparison.OrdinalIgnoreCase));
         Assert.Contains(parts, part => part.Equals("samesite=lax", StringComparison.OrdinalIgnoreCase));
         Assert.Contains(parts, part => part.Equals("path=/", StringComparison.OrdinalIgnoreCase));
+        // Local HTTP may omit Secure. The test host is HTTP, so Secure must be absent.
         Assert.DoesNotContain(parts, part => part.Equals("secure", StringComparison.OrdinalIgnoreCase));
 
         var maxAge = Regex.Match(header, @"max-age=(\d+)", RegexOptions.IgnoreCase);
@@ -1004,6 +1262,11 @@ public sealed partial class ShellTests : IClassFixture<ApiFactory>
         return value;
     }
 
+    /// <summary>
+    /// Read the 32-hex draft id from a create response. The body must not leak title or owner.
+    /// </summary>
+    /// <param name="response">The create response.</param>
+    /// <returns>The draft id.</returns>
     private static async Task<string> ReadId(HttpResponseMessage response)
     {
         var body = await response.Content.ReadAsStringAsync();
@@ -1014,6 +1277,13 @@ public sealed partial class ShellTests : IClassFixture<ApiFactory>
         return id;
     }
 
+    /// <summary>
+    /// Assert that two drafts store the desk hash, an empty title, and a draft envelope, and that the raw cookie is absent from every column.
+    /// </summary>
+    /// <param name="databasePath">The sqlite file.</param>
+    /// <param name="cookie">The raw desk cookie.</param>
+    /// <param name="firstId">The first draft id.</param>
+    /// <param name="secondId">The second draft id.</param>
     private static void AssertHashes(string databasePath, string cookie, string firstId, string secondId)
     {
         using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
@@ -1079,6 +1349,11 @@ public sealed partial class ShellTests : IClassFixture<ApiFactory>
         Assert.Equal(2, count);
     }
 
+    /// <summary>
+    /// Assert that <paramref name="text"/> does not appear as UTF-8 or UTF-16 in any file beside the database.
+    /// </summary>
+    /// <param name="databasePath">The sqlite file. Sibling files in the same directory are scanned.</param>
+    /// <param name="text">The plaintext that must be absent.</param>
     private static void AssertTextAbsent(string databasePath, string text)
     {
         var directory = Path.GetDirectoryName(databasePath)!;
@@ -1092,6 +1367,11 @@ public sealed partial class ShellTests : IClassFixture<ApiFactory>
         }
     }
 
+    /// <summary>
+    /// Assert that the raw cookie or token does not appear as UTF-8 or UTF-16 in any file beside the database.
+    /// </summary>
+    /// <param name="databasePath">The sqlite file. Sibling files in the same directory are scanned.</param>
+    /// <param name="cookie">The raw secret that must be absent.</param>
     private static void AssertCookieAbsentFromFiles(string databasePath, string cookie)
     {
         var directory = Path.GetDirectoryName(databasePath)!;
@@ -1105,6 +1385,10 @@ public sealed partial class ShellTests : IClassFixture<ApiFactory>
         }
     }
 
+    /// <summary>
+    /// Assert the cabin security headers and that CORS is not opened.
+    /// </summary>
+    /// <param name="response">The HTTP response to inspect.</param>
     private static void AssertSecurityHeaders(HttpResponseMessage response)
     {
         Assert.Equal(
@@ -1117,11 +1401,21 @@ public sealed partial class ShellTests : IClassFixture<ApiFactory>
         Assert.False(response.Headers.Contains("Access-Control-Allow-Origin"));
     }
 
+    /// <summary>
+    /// Read exactly one value of a response header.
+    /// </summary>
+    /// <param name="response">The HTTP response.</param>
+    /// <param name="name">The header name.</param>
+    /// <returns>The single header value.</returns>
     private static string SingleHeader(HttpResponseMessage response, string name)
     {
         return Assert.Single(response.Headers.GetValues(name));
     }
 
+    /// <summary>
+    /// Create an HTTP client that does not store cookies, so each test sends the desk cookie itself.
+    /// </summary>
+    /// <returns>A client bound to the shared factory.</returns>
     private HttpClient CreateClient()
     {
         return _factory.CreateClient(new WebApplicationFactoryClientOptions
@@ -1130,6 +1424,11 @@ public sealed partial class ShellTests : IClassFixture<ApiFactory>
         });
     }
 
+    /// <summary>
+    /// Read a file while sqlite may still have it open.
+    /// </summary>
+    /// <param name="file">The file path.</param>
+    /// <returns>The file bytes.</returns>
     private static byte[] ReadShared(string file)
     {
         using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
@@ -1138,6 +1437,12 @@ public sealed partial class ShellTests : IClassFixture<ApiFactory>
         return memory.ToArray();
     }
 
+    /// <summary>
+    /// Find the first index of <paramref name="needle"/> in <paramref name="haystack"/>, or -1.
+    /// </summary>
+    /// <param name="haystack">The bytes to search.</param>
+    /// <param name="needle">The bytes to find.</param>
+    /// <returns>The index, or -1 when the needle is missing or empty.</returns>
     private static int IndexOf(byte[] haystack, byte[] needle)
     {
         if (needle.Length == 0 || haystack.Length < needle.Length)

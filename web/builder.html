@@ -12,8 +12,11 @@
         <div class="builder-tray-bar">
           <h1>Pieces</h1>
           <button type="button" id="builder-keys-open">Keys</button>
-          <button type="button" id="builder-tray-toggle" aria-expanded="true">Hide</button>
+          <button type="button" id="builder-tray-toggle" aria-expanded="true" aria-controls="builder-tray-body">Hide pieces</button>
         </div>
+        <div id="builder-tray-body">
+        <p id="builder-note" class="builder-note" aria-live="polite"></p>
+        <div id="builder-tools" class="builder-tools">
         <div class="builder-actions builder-actions-1">
           <button type="button" id="builder-blank">New blank yard</button>
         </div>
@@ -55,13 +58,6 @@
         <input id="builder-strength" class="builder-slider" type="range" min="0.05" max="1" step="0.05" value="0.2" />
         <label class="builder-label" for="builder-water-level">Water level</label>
         <input id="builder-water-level" class="builder-slider" type="range" min="-2" max="2" step="0.05" value="0" />
-        <label class="builder-find" for="builder-find">Find a piece</label>
-        <input id="builder-find" type="search" placeholder="Tree, rock, barrel" autocomplete="off" />
-        <div id="builder-packs"></div>
-        <h2 class="builder-label">Recent</h2>
-        <div id="builder-recent"></div>
-        <div id="builder-filters"></div>
-        <div id="builder-pieces"></div>
         <div class="builder-actions">
           <button type="button" id="builder-save">Save</button>
           <button type="button" id="builder-load">Load</button>
@@ -85,15 +81,26 @@
         </div>
         <div id="builder-named"></div>
         <input id="builder-import" type="file" accept="application/json,.json" hidden />
-        <p id="builder-note" class="builder-note" aria-live="polite"></p>
         <ul id="builder-help" class="builder-help">
           <li>Click a tile to pick it. The next click places one, then the pick clears. Click that tile again, or press Escape, to un-pick it.</li>
           <li>Click a placed build to select it. Empty ground clears the selection. It sits on the ground. The move, rotate, and scale handles edit it, and 1, 2, and 3 switch those handles. R turns it by 15° or 90°. T cycles snap through the full grid, half, quarter, and off. Hold Shift while dragging a move arrow to ignore snap. Delete removes it. Click the cabin, then Delete or Remove cabin hides the whole cabin. Restore cabin brings it back. The yard file stays until you save. Ctrl+Z undoes. Ctrl+Y or Ctrl+Shift+Z redoes.</li>
           <li>Raise, Lower, Smooth, and Flatten change the ground. Brush size and strength sit under the tools. Grass, Dirt, Stone, Snow, and Path color it. Water digs a river or a lake at the water level.</li>
           <li>Right-drag looks around. Middle-drag, or dragging empty ground, slides the view. Wheel down comes closer and wheel up moves away, toward the cursor. WASD still walks. Press ? for every key.</li>
           <li>Shift-click selects more than one. Ctrl+C copies the selection and Ctrl+V pastes it. Ctrl+D duplicates it. Scatter paints the chosen piece with a random turn and size.</li>
-          <li>Save keeps the yard for the cabin. Load brings that yard back. New blank yard asks first, keeps a backup, then offers a flat clean slate or mountains around the edge. Clear these removes trees, walls, one kind, or one pack. Keep and Open use four slots, and the yard autosaves. Export and Import move a layout file.</li>
+          <li>Save keeps the yard for the cabin. Load brings that yard back. New blank yard asks first, keeps a backup, then offers a flat clean slate or mountains around the edge. Clear these removes trees, walls, one kind, or one pack. Keep and Open use four slots. A full slot asks before it is replaced, and the yard autosaves. Export and Import move a layout file.</li>
         </ul>
+        </div>
+        <div id="builder-catalog" class="builder-catalog">
+        <label class="builder-find" for="builder-find">Find a piece</label>
+        <input id="builder-find" type="search" placeholder="Tree, rock, barrel" autocomplete="off" />
+        <div id="builder-packs"></div>
+        <h2 class="builder-label">Recent</h2>
+        <div id="builder-recent"></div>
+        <div id="builder-filters"></div>
+        <div id="builder-pieces"></div>
+        <p id="builder-empty" class="builder-note" hidden>No pieces match.</p>
+        </div>
+        </div>
         <div id="builder-tray-resize" class="builder-tray-resize" title="Drag to resize"></div>
       </aside>
       <canvas id="builder-view" class="builder-view" aria-label="Cabin builder"></canvas>

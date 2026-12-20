@@ -8,8 +8,17 @@ using Xunit;
 
 namespace Quoin.Tests;
 
+/// <summary>
+/// Seal, proof, and mark HTTP tests. Shares the factory and helpers on the main ShellTests declaration.
+/// </summary>
 public sealed partial class ShellTests
 {
+    /// <summary>
+    /// Seal stores the content hash and the encrypted snapshot, hashes the proof token, and never writes the raw token or plaintext.
+    /// </summary>
+    /// <remarks>
+    /// Side effects: creates a draft, seals it, reads sqlite, and fetches the proof and marks.
+    /// </remarks>
     [Fact]
     public async Task Seal_stores_the_hash_and_the_snapshot_and_forgets_the_token()
     {
@@ -20,6 +29,7 @@ public sealed partial class ShellTests
         var id = await ReadId(created);
         var sample = TestVault.SealOf(canonical, pageCount: 8, thickness: 0.12m);
         using var saved = await PutDraft(client, id, cookie, canonical);
+        // A plaintext document is not a draft envelope, so the save is refused.
         Assert.Equal(HttpStatusCode.BadRequest, saved.StatusCode);
 
         using var sealedResponse = await Seal(client, id, cookie, sample.RequestJson);
@@ -39,6 +49,7 @@ public sealed partial class ShellTests
         Assert.DoesNotContain("Hash me", edition.Document, StringComparison.Ordinal);
         Assert.DoesNotContain(canonical, edition.Document, StringComparison.Ordinal);
         Assert.StartsWith("{", edition.LinkWrap, StringComparison.Ordinal);
+        // The wrap holds the link key encrypted to the owner; the raw key must not be stored.
         Assert.DoesNotContain(Convert.ToBase64String(sample.LinkKey), edition.LinkWrap, StringComparison.Ordinal);
         Assert.Equal(8L, edition.PageCount);
         Assert.Equal((double)0.12m, edition.Thickness, 5);
@@ -101,6 +112,12 @@ public sealed partial class ShellTests
         AssertSecurityHeaders(proofResponse);
     }
 
+    /// <summary>
+    /// A second seal writes a new edition. The first snapshot stays frozen even after the draft would have changed.
+    /// </summary>
+    /// <remarks>
+    /// Side effects: creates a draft and seals it twice.
+    /// </remarks>
     [Fact]
     public async Task Second_seal_keeps_the_first_snapshot_after_the_draft_changes()
     {
@@ -160,6 +177,13 @@ public sealed partial class ShellTests
         AssertTextAbsent(DatabasePath, "edited-beta");
     }
 
+    /// <summary>
+    /// Edition columns other than a draft-id clear and an owner-hash rotation cannot be updated.
+    /// Deleting the draft nulls draft_id and leaves the sealed copy readable.
+    /// </summary>
+    /// <remarks>
+    /// Side effects: seals an edition, attempts forbidden updates, deletes the draft, and rotates the owner hash.
+    /// </remarks>
     [Fact]
     public async Task Edition_fields_other_than_draft_id_cannot_be_updated()
     {
@@ -196,6 +220,7 @@ public sealed partial class ShellTests
         }
 
         var afterDelete = ReadEdition(DatabasePath, link.EditionId);
+        // ON DELETE SET NULL clears the draft pointer; the sealed snapshot stays.
         Assert.Null(afterDelete.DraftId);
         Assert.Equal(before.Document, afterDelete.Document);
         Assert.Equal(before.ContentHash, afterDelete.ContentHash);
@@ -219,6 +244,7 @@ public sealed partial class ShellTests
         using (var connection = OpenDb(DatabasePath))
         {
             using var update = connection.CreateCommand();
+            // Owner-hash rotation is the one update the trigger allows while draft_id stays put.
             update.CommandText = "UPDATE editions SET owner_key_hash = $value WHERE id = $id;";
             update.Parameters.Add("$value", SqliteType.Text).Value = rotatedHash;
             update.Parameters.Add("$id", SqliteType.Text).Value = link.EditionId;
@@ -237,6 +263,12 @@ public sealed partial class ShellTests
         Assert.Equal(before.Document, ReadEdition(DatabasePath, link.EditionId).Document);
     }
 
+    /// <summary>
+    /// Expired, revoked, and unknown proof tokens all return the same not-found body, and a mark on an expired token writes nothing.
+    /// </summary>
+    /// <remarks>
+    /// Side effects: seals two proofs, expires one in sqlite, and revokes the other.
+    /// </remarks>
     [Fact]
     public async Task Expired_and_revoked_tokens_match_an_unknown_token()
     {
@@ -277,6 +309,12 @@ public sealed partial class ShellTests
         Assert.Equal(0L, CountMarks(DatabasePath, expiredLink.EditionId));
     }
 
+    /// <summary>
+    /// A plaintext mark is refused. An encrypted mark is stored even when its anchor would not fit, because the server cannot see the plaintext.
+    /// </summary>
+    /// <remarks>
+    /// Side effects: seals a draft and posts marks.
+    /// </remarks>
     [Fact]
     public async Task Plaintext_marks_are_rejected_and_the_server_cannot_see_anchors()
     {
@@ -289,6 +327,7 @@ public sealed partial class ShellTests
         using var sealedResponse = await Seal(client, id, cookie, sample.RequestJson);
         var link = await ReadSeal(sealedResponse);
 
+        // These checks run on plaintext the server never sees. They document what a reader would refuse locally.
         Assert.False(MarkRules.Fits(canonical, new MarkDraft("blk_000000000099", 0, 1, "query", "missed-anchor", null)));
         Assert.False(MarkRules.Fits(canonical, new MarkDraft("blk_0123456789ab", 0, 6, "query", "outside-anchor", null)));
         Assert.False(MarkRules.Fits(canonical, new MarkDraft("blk_abcdefabcdef", 0, 1, "query", "figure-anchor", null)));
@@ -313,6 +352,12 @@ public sealed partial class ShellTests
         AssertTextAbsent(DatabasePath, "plaintext-mark-sentinel");
     }
 
+    /// <summary>
+    /// Script in a mark is stored as ciphertext and returned as ciphertext. The owner can unwrap the link key and open the mark.
+    /// </summary>
+    /// <remarks>
+    /// Side effects: seals a draft and posts one encrypted mark.
+    /// </remarks>
     [Fact]
     public async Task Script_in_a_mark_is_stored_and_returned_as_text()
     {
@@ -380,6 +425,12 @@ public sealed partial class ShellTests
         Assert.Equal(wrongBody, missingBody);
     }
 
+    /// <summary>
+    /// A refused mark post still finishes the response with a Content-Length, and a later accepted mark is readable.
+    /// </summary>
+    /// <remarks>
+    /// Side effects: seals a draft and posts marks with and without the request header.
+    /// </remarks>
     [Fact]
     public async Task A_mark_post_finishes_its_response_when_the_body_is_refused()
     {
@@ -417,6 +468,12 @@ public sealed partial class ShellTests
         Assert.Contains("\"marks\":[", await again.Content.ReadAsStringAsync(), StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// A stranger's desk cannot revoke a proof. The owner can, and a revoked token then matches an unknown token.
+    /// </summary>
+    /// <remarks>
+    /// Side effects: seals a proof and revokes it.
+    /// </remarks>
     [Fact]
     public async Task Wrong_desk_cannot_revoke()
     {
@@ -456,6 +513,12 @@ public sealed partial class ShellTests
         Assert.Equal("""{"error":"not_found"}""", deadBody);
     }
 
+    /// <summary>
+    /// Seal and mark without the request header write nothing. Days above 30 are refused; 30 days is accepted.
+    /// </summary>
+    /// <remarks>
+    /// Side effects: creates a draft, attempts seals and a mark, and writes one 30-day edition.
+    /// </remarks>
     [Fact]
     public async Task Seal_and_mark_without_the_request_header_write_nothing()
     {
@@ -490,6 +553,12 @@ public sealed partial class ShellTests
         AssertSecurityHeaders(bare);
     }
 
+    /// <summary>
+    /// Ten seals in the window succeed. The eleventh is too many and writes no extra edition.
+    /// </summary>
+    /// <remarks>
+    /// Side effects: seals the same draft eleven times.
+    /// </remarks>
     [Fact]
     public async Task The_eleventh_seal_in_the_window_is_rejected()
     {
@@ -515,6 +584,12 @@ public sealed partial class ShellTests
         AssertSecurityHeaders(blocked);
     }
 
+    /// <summary>
+    /// The proof log line uses the route template and does not contain the token, the desk cookie, or the plaintext.
+    /// </summary>
+    /// <remarks>
+    /// Side effects: saves an encrypted draft, seals it, and fetches the proof.
+    /// </remarks>
     [Fact]
     public async Task Proof_log_line_does_not_contain_the_token()
     {
@@ -549,6 +624,15 @@ public sealed partial class ShellTests
         Assert.True(seenTemplate);
     }
 
+    /// <summary>
+    /// POST a seal. An empty object body is replaced with an anonymous seal so older tests can still post <c>{}</c>.
+    /// </summary>
+    /// <param name="client">The HTTP client.</param>
+    /// <param name="id">The draft id.</param>
+    /// <param name="cookie">The desk cookie, or empty to omit it.</param>
+    /// <param name="json">The seal body, <c>{}</c> for an anonymous seal, or null for no body.</param>
+    /// <param name="requestHeader">True to send <c>X-Quoin-Request</c>.</param>
+    /// <returns>The HTTP response. The caller disposes it.</returns>
     private static async Task<HttpResponseMessage> Seal(
         HttpClient client,
         string id,
@@ -580,12 +664,25 @@ public sealed partial class ShellTests
         return await client.SendAsync(request);
     }
 
+    /// <summary>
+    /// GET a proof by its raw token. No cookie is sent; the token is the bearer secret.
+    /// </summary>
+    /// <param name="client">The HTTP client.</param>
+    /// <param name="token">The raw proof token from the seal response.</param>
+    /// <returns>The HTTP response. The caller disposes it.</returns>
     private static async Task<HttpResponseMessage> GetProof(HttpClient client, string token)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, "/p/" + token);
         return await client.SendAsync(request);
     }
 
+    /// <summary>
+    /// GET the owner's marks for an edition.
+    /// </summary>
+    /// <param name="client">The HTTP client.</param>
+    /// <param name="editionId">The edition id.</param>
+    /// <param name="cookie">The desk cookie.</param>
+    /// <returns>The HTTP response. The caller disposes it.</returns>
     private static async Task<HttpResponseMessage> GetMarks(HttpClient client, string editionId, string cookie)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, "/editions/" + editionId + "/marks");
@@ -593,6 +690,14 @@ public sealed partial class ShellTests
         return await client.SendAsync(request);
     }
 
+    /// <summary>
+    /// POST a revoke for one proof.
+    /// </summary>
+    /// <param name="client">The HTTP client.</param>
+    /// <param name="proofId">The proof id.</param>
+    /// <param name="cookie">The desk cookie, or empty to omit it.</param>
+    /// <param name="requestHeader">True to send <c>X-Quoin-Request</c>.</param>
+    /// <returns>The HTTP response. The caller disposes it.</returns>
     private static async Task<HttpResponseMessage> Revoke(HttpClient client, string proofId, string cookie, bool requestHeader = true)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, "/proofs/" + proofId + "/revoke");
@@ -609,6 +714,15 @@ public sealed partial class ShellTests
         return await client.SendAsync(request);
     }
 
+    /// <summary>
+    /// POST a mark against a proof token.
+    /// </summary>
+    /// <param name="client">The HTTP client.</param>
+    /// <param name="token">The raw proof token.</param>
+    /// <param name="cookie">The desk cookie, or empty to omit it.</param>
+    /// <param name="json">The mark body, plaintext or encrypted.</param>
+    /// <param name="requestHeader">True to send <c>X-Quoin-Request</c>.</param>
+    /// <returns>The HTTP response. The caller disposes it.</returns>
     private static async Task<HttpResponseMessage> PostMark(
         HttpClient client,
         string token,
@@ -631,6 +745,12 @@ public sealed partial class ShellTests
         return await client.SendAsync(request);
     }
 
+    /// <summary>
+    /// POST a second draft on an existing desk cookie.
+    /// </summary>
+    /// <param name="client">The HTTP client.</param>
+    /// <param name="cookie">The desk cookie.</param>
+    /// <returns>The HTTP response. The caller disposes it.</returns>
     private static async Task<HttpResponseMessage> PostDraftWithCookie(HttpClient client, string cookie)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, "/drafts");
@@ -640,6 +760,15 @@ public sealed partial class ShellTests
         return await client.SendAsync(request);
     }
 
+    /// <summary>
+    /// Build plaintext mark JSON.
+    /// </summary>
+    /// <param name="blockId">The block the mark sits on.</param>
+    /// <param name="start">Range start.</param>
+    /// <param name="end">Range end.</param>
+    /// <param name="kind">Mark kind.</param>
+    /// <param name="body">Mark body text.</param>
+    /// <returns>The mark JSON.</returns>
     private static string MarkJson(string blockId, int start, int end, string kind, string body)
     {
         return "{\"blockId\":\"" + blockId + "\",\"rangeStart\":" + start.ToString(CultureInfo.InvariantCulture)
@@ -647,8 +776,22 @@ public sealed partial class ShellTests
             + ",\"kind\":\"" + kind + "\",\"body\":\"" + body + "\"}";
     }
 
+    /// <summary>
+    /// Fields read from a successful seal response.
+    /// </summary>
+    /// <param name="EditionId">The 32-hex edition id.</param>
+    /// <param name="ProofId">The 32-hex proof id.</param>
+    /// <param name="ContentHash">The 64-hex content hash.</param>
+    /// <param name="Token">The raw proof token. Stored only as a hash.</param>
+    /// <param name="ExpiresAt">The proof expiry stamp.</param>
+    /// <param name="Json">The raw response body.</param>
     private sealed record SealBody(string EditionId, string ProofId, string ContentHash, string Token, string ExpiresAt, string Json);
 
+    /// <summary>
+    /// Parse a seal response and check the token and id shapes.
+    /// </summary>
+    /// <param name="response">The seal response. Must be 200.</param>
+    /// <returns>The parsed seal fields.</returns>
     private static async Task<SealBody> ReadSeal(HttpResponseMessage response)
     {
         var json = await response.Content.ReadAsStringAsync();
@@ -672,6 +815,18 @@ public sealed partial class ShellTests
         return new SealBody(editionId, proofId, hash, token, expires, json);
     }
 
+    /// <summary>
+    /// One editions row as stored.
+    /// </summary>
+    /// <param name="Id">Edition id.</param>
+    /// <param name="DraftId">Draft id, or null after the draft is deleted.</param>
+    /// <param name="OwnerHash">Owner key hash.</param>
+    /// <param name="ContentHash">Content hash of the sealed plaintext.</param>
+    /// <param name="Document">The stored link envelope.</param>
+    /// <param name="PageCount">Page count.</param>
+    /// <param name="Thickness">Sheet thickness.</param>
+    /// <param name="SealedAt">Seal stamp.</param>
+    /// <param name="LinkWrap">The wrap that lets the owner recover the link key.</param>
     private sealed record EditionRecord(
         string Id,
         string? DraftId,
@@ -683,6 +838,12 @@ public sealed partial class ShellTests
         string SealedAt,
         string LinkWrap);
 
+    /// <summary>
+    /// Read one editions row.
+    /// </summary>
+    /// <param name="databasePath">The sqlite file.</param>
+    /// <param name="editionId">The edition id.</param>
+    /// <returns>The edition record.</returns>
     private static EditionRecord ReadEdition(string databasePath, string editionId)
     {
         using var connection = OpenDb(databasePath);
@@ -708,8 +869,21 @@ public sealed partial class ShellTests
             reader.GetString(8));
     }
 
+    /// <summary>
+    /// Proof token hash, revoke stamp, and the two lifetime stamps.
+    /// </summary>
+    /// <param name="TokenHash">SHA-256 of the proof token.</param>
+    /// <param name="RevokedAt">Revoke stamp, or null while the proof is live.</param>
+    /// <param name="ExpiresAt">Expiry stamp.</param>
+    /// <param name="CreatedAt">Creation stamp.</param>
     private sealed record ProofRow(string TokenHash, string? RevokedAt, string ExpiresAt, string CreatedAt);
 
+    /// <summary>
+    /// Read one proofs row by proof id.
+    /// </summary>
+    /// <param name="databasePath">The sqlite file.</param>
+    /// <param name="proofId">The proof id.</param>
+    /// <returns>The proof row.</returns>
     private static ProofRow ReadProofExpiry(string databasePath, string proofId)
     {
         using var connection = OpenDb(databasePath);
@@ -729,8 +903,20 @@ public sealed partial class ShellTests
             reader.GetString(3));
     }
 
+    /// <summary>
+    /// One stored mark: proof id, kind, and body.
+    /// </summary>
+    /// <param name="ProofId">The proof that wrote the mark.</param>
+    /// <param name="Kind">The stored kind, <c>sealed</c> for an encrypted mark.</param>
+    /// <param name="Body">The stored body, ciphertext for a sealed mark.</param>
     private sealed record StoredMark(string ProofId, string Kind, string Body);
 
+    /// <summary>
+    /// Read the first mark on an edition.
+    /// </summary>
+    /// <param name="databasePath">The sqlite file.</param>
+    /// <param name="editionId">The edition id.</param>
+    /// <returns>The stored mark.</returns>
     private static StoredMark ReadMark(string databasePath, string editionId)
     {
         using var connection = OpenDb(databasePath);
@@ -746,6 +932,12 @@ public sealed partial class ShellTests
         return new StoredMark(reader.GetString(0), reader.GetString(1), reader.GetString(2));
     }
 
+    /// <summary>
+    /// Count editions that still point at a draft.
+    /// </summary>
+    /// <param name="databasePath">The sqlite file.</param>
+    /// <param name="draftId">The draft id.</param>
+    /// <returns>The edition count.</returns>
     private static long CountEditions(string databasePath, string draftId)
     {
         using var connection = OpenDb(databasePath);
@@ -755,6 +947,12 @@ public sealed partial class ShellTests
         return Convert.ToInt64(command.ExecuteScalar());
     }
 
+    /// <summary>
+    /// Count marks on an edition.
+    /// </summary>
+    /// <param name="databasePath">The sqlite file.</param>
+    /// <param name="editionId">The edition id.</param>
+    /// <returns>The mark count.</returns>
     private static long CountMarks(string databasePath, string editionId)
     {
         using var connection = OpenDb(databasePath);
@@ -764,6 +962,14 @@ public sealed partial class ShellTests
         return Convert.ToInt64(command.ExecuteScalar());
     }
 
+    /// <summary>
+    /// Move a proof's expiry into the past so the next read treats it as expired.
+    /// </summary>
+    /// <param name="databasePath">The sqlite file.</param>
+    /// <param name="token">The raw proof token. The row is found by its hash.</param>
+    /// <remarks>
+    /// Side effects: updates one proofs row.
+    /// </remarks>
     private static void ExpireProof(string databasePath, string token)
     {
         using var connection = OpenDb(databasePath);
@@ -777,6 +983,16 @@ public sealed partial class ShellTests
         Assert.Equal(1, command.ExecuteNonQuery());
     }
 
+    /// <summary>
+    /// Run an edition UPDATE that the immutability trigger must refuse.
+    /// </summary>
+    /// <param name="databasePath">The sqlite file.</param>
+    /// <param name="sql">The UPDATE statement, with <c>$value</c> and <c>$id</c>.</param>
+    /// <param name="editionId">The edition id.</param>
+    /// <param name="value">The value bound to <c>$value</c>.</param>
+    /// <remarks>
+    /// Side effects: attempts a write that must throw. The edition row stays unchanged.
+    /// </remarks>
     private static void RejectEditionWrite(string databasePath, string sql, string editionId, object value)
     {
         using var connection = OpenDb(databasePath);
@@ -794,6 +1010,11 @@ public sealed partial class ShellTests
         Assert.Contains("edition_immutable", error.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// Open the factory database with foreign keys on.
+    /// </summary>
+    /// <param name="databasePath">The sqlite file.</param>
+    /// <returns>An open connection. The caller disposes it.</returns>
     private static SqliteConnection OpenDb(string databasePath)
     {
         var connection = new SqliteConnection(new SqliteConnectionStringBuilder
@@ -809,6 +1030,13 @@ public sealed partial class ShellTests
         return connection;
     }
 
+    /// <summary>
+    /// Assert that a table's columns match <paramref name="expected"/> in cid order.
+    /// </summary>
+    /// <param name="connection">An open connection.</param>
+    /// <param name="table">One of the known table names.</param>
+    /// <param name="expected">The expected column names, in order.</param>
+    /// <exception cref="InvalidOperationException">Thrown when <paramref name="table"/> is not a known name.</exception>
     private static void AssertColumns(SqliteConnection connection, string table, params string[] expected)
     {
         using var command = connection.CreateCommand();
@@ -831,6 +1059,12 @@ public sealed partial class ShellTests
         Assert.Equal(expected, names);
     }
 
+    /// <summary>
+    /// Read the CREATE TABLE SQL for a table.
+    /// </summary>
+    /// <param name="connection">An open connection.</param>
+    /// <param name="table">The table name.</param>
+    /// <returns>The stored CREATE TABLE text.</returns>
     private static string TableSql(SqliteConnection connection, string table)
     {
         using var command = connection.CreateCommand();
@@ -841,6 +1075,11 @@ public sealed partial class ShellTests
         return sql;
     }
 
+    /// <summary>
+    /// Parse a UTC stamp in the form the stores write.
+    /// </summary>
+    /// <param name="value">A stamp such as <c>2026-01-01T00:00:00Z</c>.</param>
+    /// <returns>The UTC DateTime.</returns>
     private static DateTime ParseStamp(string value)
     {
         return DateTime.ParseExact(

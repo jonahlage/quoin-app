@@ -23,7 +23,10 @@ export type OptionalPrfResult = {
 
 /**
  * Add a PRF evaluation to these WebAuthn options, updating the object in place.
- * The salt is fixed, so the same authenticator keeps producing the same secret.
+ *
+ * `options` is the create or get options object. Returns the same object. The
+ * salt is fixed, so the same authenticator keeps producing the same secret.
+ * Mutates `options.extensions`. Does not start a ceremony.
  */
 export function withPrf<T>(options: T): T {
   const salt = new Uint8Array(32);
@@ -34,8 +37,11 @@ export function withPrf<T>(options: T): T {
 }
 
 /**
- * Read the PRF secret off a credential. Missing or empty output means this
- * authenticator did not return one.
+ * Read the PRF secret off a credential.
+ *
+ * `credential` is the WebAuthn result. Returns the first PRF output as bytes,
+ * or null when the authenticator did not return one. Missing or empty output
+ * means this authenticator did not return a secret. Does not remember it.
  */
 export function prfSecretFrom(credential: Credential): Uint8Array | null {
   const reader = (credential as ExtensionReader).getClientExtensionResults;
@@ -52,8 +58,11 @@ export function prfSecretFrom(credential: Credential): Uint8Array | null {
 }
 
 /**
- * Keep the PRF secret from this credential when one came back, so a later unlock
- * on this page can use it.
+ * Keep the PRF secret from this credential when one came back, so a later
+ * unlock on this page can use it.
+ *
+ * `credential` is the WebAuthn result. Returns nothing. Writes lastPrf only
+ * when a secret is present. A missing secret leaves the previous one in place.
  */
 export function rememberPrf(credential: Credential): void {
   const secret = prfSecretFrom(credential);
@@ -63,18 +72,25 @@ export function rememberPrf(credential: Credential): void {
 }
 
 /**
- * Whether to run the sign-in a second time without PRF. That is only after a
- * prompt that finished and returned no secret. A throw, an abort, or a cancel is
- * left alone.
+ * Whether to run the sign-in a second time without PRF.
+ *
+ * `usedPrf` is whether the first attempt asked for PRF, and `prfSecret` is
+ * whether a secret came back. Returns true only after a prompt that finished
+ * and returned no secret. A throw, an abort, or a cancel is left alone by the
+ * caller, which does not reach this check. Does not start a ceremony.
  */
 export function retrySignInWithoutPrf(usedPrf: boolean, prfSecret: boolean): boolean {
   return usedPrf && !prfSecret;
 }
 
 /**
- * Run a passkey attempt, asking for PRF when that was requested. A cancel is
- * reported on the result, and a secret that comes back is remembered. Any other
- * failure is thrown.
+ * Run a passkey attempt, asking for PRF when that was requested.
+ *
+ * `options` is the WebAuthn options, `usePrf` is whether to ask for PRF, and
+ * `attempt` runs the ceremony. Returns the credential, whether PRF was used,
+ * whether the person cancelled, and whether a secret came back. A cancel is
+ * reported on the result, and a secret that comes back is remembered. Any
+ * other failure is thrown. Does not retry without PRF; the caller decides that.
  */
 export async function callWithOptionalPrf<T extends object>(
   options: T,
@@ -89,6 +105,8 @@ export async function callWithOptionalPrf<T extends object>(
   try {
     prfOptions = structuredClone(options);
   } catch {
+    // Some option objects cannot be cloned. Adding PRF in place is then the
+    // only way to ask, and the original object is what the ceremony sees.
     prfOptions = options;
   }
   withPrf(prfOptions);
@@ -114,8 +132,12 @@ export async function callWithOptionalPrf<T extends object>(
 }
 
 /**
- * Run the attempt with the options as given. A cancel becomes a result with no
- * credential, and other failures still throw.
+ * Run the attempt with the options as given.
+ *
+ * `options` is the WebAuthn options, `usedPrf` is recorded on the result, and
+ * `attempt` runs the ceremony. Returns the credential with cancelled false
+ * unless the person dismissed the prompt. A cancel becomes a result with no
+ * credential, and other failures still throw. Does not read a PRF secret.
  */
 async function finish<T extends object>(
   options: T,
@@ -137,14 +159,19 @@ async function finish<T extends object>(
 /**
  * True when the error is the browser's NotAllowedError, which is the person
  * dismissing the passkey prompt.
+ *
+ * `error` is whatever the ceremony threw. Returns true only for that DOMException.
+ * Does not treat other failures as a cancel.
  */
 function isCancel(error: unknown): boolean {
   return error instanceof DOMException && error.name === "NotAllowedError";
 }
 
 /**
- * The PRF secret remembered from the last ceremony on this page, or null when
- * none was returned.
+ * The PRF secret remembered from the last ceremony on this page.
+ *
+ * Takes no parameters. Returns the bytes, or null when none was returned.
+ * Does not clear the remembered secret.
  */
 export function currentPrf(): Uint8Array | null {
   return lastPrf;

@@ -17,16 +17,22 @@ export type TestCabin = {
 };
 
 /**
- * True in the Vite dev shortcut. A production build treats this as false and
- * strips the call, so the test friend never appears there.
+ * True in the Vite dev shortcut.
+ *
+ * Takes no parameters. Returns whether this is a development build. A
+ * production build treats this as false and strips the call, so the test
+ * friend never appears there. Does not fetch.
  */
 export function testFriendEnabled(): boolean {
   return import.meta.env.DEV;
 }
 
 /**
- * Fetch the test cabin's public id from the dev server. Outside dev, or when the
- * response names no id, there is no test friend.
+ * Fetch the test cabin's public id from the dev server.
+ *
+ * Takes no parameters. Returns the test cabin, or null outside dev, when the
+ * request fails, or when the response names no id. Does not add the friend to
+ * the list.
  */
 export async function loadTestFriend(): Promise<TestCabin | null> {
   if (!testFriendEnabled()) {
@@ -53,7 +59,11 @@ export async function loadTestFriend(): Promise<TestCabin | null> {
 
 /**
  * Add the test cabin to a friend list, replacing any row that already uses that
- * id. With no test cabin, the list is returned unchanged.
+ * id.
+ *
+ * `people` is the current list and `test` is the test cabin, or null. Returns
+ * the list with the test cabin at the end, labeled with the reserved note.
+ * With no test cabin, the list is returned unchanged. Does not write storage.
  */
 export function mergeTestFriend<T extends ListedFriend>(people: T[], test: TestCabin | null): T[] {
   if (!test) {
@@ -63,6 +73,8 @@ export function mergeTestFriend<T extends ListedFriend>(people: T[], test: TestC
   /**
    * A public id with the dashes removed and the letters lowercased, so the test
    * cabin matches however the list stored it.
+   *
+   * `id` is the public id. Returns the bare form. Does not change the list.
    */
   const bare = (id: string): string => id.replace(/-/g, "").toLowerCase();
   const id = bare(test.id);
@@ -73,8 +85,12 @@ export function mergeTestFriend<T extends ListedFriend>(people: T[], test: TestC
 }
 
 /**
- * Whether this person is the test cabin, matched by public id or by the reserved
- * test-friend note.
+ * Whether this person is the test cabin, matched by public id or by the
+ * reserved test-friend note.
+ *
+ * `person` is a friend row and `test` is the test cabin, or null. Returns true
+ * when the ids match or the note is the reserved label. With no test cabin,
+ * returns false. Does not change the list.
  */
 export function isTestFriend(person: { id: string; note?: string }, test: TestCabin | null): boolean {
   if (!test) {
@@ -84,6 +100,8 @@ export function isTestFriend(person: { id: string; note?: string }, test: TestCa
   /**
    * The same bare id used when merging, so a dashed id still matches the test
    * cabin.
+   *
+   * `id` is the public id. Returns the bare form. Does not change the list.
    */
   const bare = (id: string): string => id.replace(/-/g, "").toLowerCase();
   return bare(person.id) === bare(test.id) || person.note === testFriendNote;

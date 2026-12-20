@@ -8,6 +8,9 @@ namespace Quoin;
 /// A traveler's public id and the two public keys stored for them, one for
 /// encryption and one for signatures.
 /// </summary>
+/// <param name="PublicId">The 16-character id derived from the encryption key.</param>
+/// <param name="EncPublicKey">The P-256 encryption public key as SPKI.</param>
+/// <param name="SignPublicKey">The P-256 signing public key as SPKI.</param>
 public sealed record PublicIdentity(string PublicId, byte[] EncPublicKey, byte[] SignPublicKey);
 
 /// <summary>
@@ -18,9 +21,13 @@ public sealed record PublicIdentity(string PublicId, byte[] EncPublicKey, byte[]
 /// </summary>
 public enum IdentityWrite
 {
+    /// <summary>The owner hash or a key failed a shape check, or the two keys were the same bytes.</summary>
     Invalid,
+    /// <summary>A row was inserted, or a rotation committed.</summary>
     Created,
+    /// <summary>The stored keys already match the ones that were sent.</summary>
     Same,
+    /// <summary>The keys disagree, the public id collides, or replace found no row.</summary>
     Conflict
 }
 
@@ -37,6 +44,8 @@ public sealed class IdentityStore
     /// must stay outside wwwroot. The directory is created with foreign keys
     /// enabled, and the identity tables are ensured before the store is used.
     /// </summary>
+    /// <param name="databasePath">Where the SQLite file lives.</param>
+    /// <exception cref="InvalidOperationException">Thrown when the resolved path sits under wwwroot.</exception>
     public IdentityStore(string databasePath)
     {
         var fullPath = Path.GetFullPath(databasePath);
@@ -64,6 +73,7 @@ public sealed class IdentityStore
         Ensure();
     }
 
+    /// <summary>Absolute path of the SQLite file this store opened.</summary>
     public string DatabasePath { get; }
 
     /// <summary>
@@ -72,6 +82,10 @@ public sealed class IdentityStore
     /// owner hash or either key is rejected, Same when those keys are already
     /// stored, and Conflict when they differ or the insert fails.
     /// </summary>
+    /// <param name="ownerKeyHash">The desk hash. Must be 64 characters.</param>
+    /// <param name="encPublicKey">The encryption SPKI. Must be 91 bytes of P-256.</param>
+    /// <param name="signPublicKey">The signing SPKI. Must be 91 bytes of P-256 and must differ from the encryption key.</param>
+    /// <returns>The write result. Created is the only result that inserts a row.</returns>
     public IdentityWrite Put(string ownerKeyHash, byte[] encPublicKey, byte[] signPublicKey)
     {
         if (ownerKeyHash.Length != 64 || !IsP256(encPublicKey) || !IsP256(signPublicKey))
@@ -81,6 +95,7 @@ public sealed class IdentityStore
 
         if (encPublicKey.AsSpan().SequenceEqual(signPublicKey))
         {
+            // One key must not serve both wrapping and signing.
             return IdentityWrite.Invalid;
         }
 
@@ -136,6 +151,7 @@ public sealed class IdentityStore
         }
         catch (SqliteException)
         {
+            // A public-id collision with another traveler is a conflict, not a server error.
             return IdentityWrite.Conflict;
         }
     }
@@ -147,6 +163,10 @@ public sealed class IdentityStore
     /// rejected owner hash or key, Same when nothing changed, Conflict when the owner is missing
     /// or the write fails, and Created after the rotation commits.
     /// </summary>
+    /// <param name="ownerKeyHash">The desk hash. Must be 64 characters.</param>
+    /// <param name="encPublicKey">The new encryption SPKI.</param>
+    /// <param name="signPublicKey">The new signing SPKI. Must differ from the encryption key.</param>
+    /// <returns>The write result. Created means the rotation committed.</returns>
     public IdentityWrite Replace(string ownerKeyHash, byte[] encPublicKey, byte[] signPublicKey)
     {
         if (ownerKeyHash.Length != 64 || !IsP256(encPublicKey) || !IsP256(signPublicKey))
@@ -231,6 +251,7 @@ public sealed class IdentityStore
                 letters.CommandText = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'letters';";
                 if (letters.ExecuteScalar() is not null)
                 {
+                    // Letters still name the old id. Move owner, holder, and peer so the traveler stays reachable.
                     foreach (var column in new[] { "owner_public_id", "holder_public_id", "peer_public_id" })
                     {
                         using var move = connection.CreateCommand();
@@ -257,6 +278,8 @@ public sealed class IdentityStore
     /// An alias returns the archived signing key. Returns null when the id does
     /// not parse or no key is stored.
     /// </summary>
+    /// <param name="publicId">A dashed or bare public id.</param>
+    /// <returns>The signing SPKI, or null when no key is stored for that id.</returns>
     public byte[]? SigningKey(string publicId)
     {
         if (!PublicId.TryBare(publicId, out var bare))
@@ -285,6 +308,8 @@ public sealed class IdentityStore
     /// The current identity for an owner key hash. Returns null when the row is
     /// missing or the stored id and keys are not the expected shape.
     /// </summary>
+    /// <param name="ownerKeyHash">The desk hash.</param>
+    /// <returns>The current identity, or null.</returns>
     public PublicIdentity? FindByOwner(string ownerKeyHash)
     {
         using var connection = Open();
@@ -303,6 +328,8 @@ public sealed class IdentityStore
     /// rotation follows the owner hash to that current row. Returns null when
     /// the id does not parse or no identity matches.
     /// </summary>
+    /// <param name="publicId">A dashed or bare public id.</param>
+    /// <returns>The current identity, or null.</returns>
     public PublicIdentity? FindByPublicId(string publicId)
     {
         if (!PublicId.TryBare(publicId, out var bare))
@@ -335,6 +362,8 @@ public sealed class IdentityStore
     /// the P-256 curve. A wrong length, another curve, or a key that fails to
     /// import returns false.
     /// </summary>
+    /// <param name="spki">The candidate public key.</param>
+    /// <returns>True when the key imports as P-256.</returns>
     public static bool IsP256(byte[] spki)
     {
         if (spki.Length != 91)
@@ -359,6 +388,8 @@ public sealed class IdentityStore
     /// keys. Returns null when no row matches, the id will not format, or either
     /// key is not 91 bytes, so a corrupt row never reaches the formatter.
     /// </summary>
+    /// <param name="command">A command that selects public_id, enc_public_key, and sign_public_key.</param>
+    /// <returns>The identity, or null when the row is missing or corrupt.</returns>
     private static PublicIdentity? ReadOne(SqliteCommand command)
     {
         using var reader = command.ExecuteReader();
@@ -415,6 +446,7 @@ public sealed class IdentityStore
     /// <summary>
     /// Opens a connection and enables foreign keys for this session.
     /// </summary>
+    /// <returns>An open connection the caller must dispose.</returns>
     private SqliteConnection Open()
     {
         var connection = new SqliteConnection(_connectionString);

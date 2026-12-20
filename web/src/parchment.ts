@@ -28,9 +28,12 @@ export type InkSpot = {
 };
 
 /**
- * The width of a run of text, counting spaces at the end. Canvas measureText
- * drops trailing spaces, which would leave a caret after a space sitting on the
- * previous letter.
+ * The width of a run of text, counting spaces at the end.
+ *
+ * `sample` is the text and `measure` returns the width of a string. Returns the
+ * advance, including trailing spaces. Canvas measureText drops trailing spaces,
+ * which would leave a caret after a space sitting on the previous letter. Does
+ * not draw.
  */
 export function inkAdvance(sample: string, measure: (sample: string) => number): number {
   let end = sample.length;
@@ -43,15 +46,20 @@ export function inkAdvance(sample: string, measure: (sample: string) => number):
     return measure(sample);
   }
 
+  // Width of one space from "n n" minus "nn". If that comes back as zero, fall
+  // back to a fraction of the letter n so a caret still moves.
   const gap = measure("n n") - measure("nn");
   const space = gap > 0 ? gap : Math.max(measure("n") * 0.34, 0.01);
   return measure(sample.slice(0, end)) + spaces * space;
 }
 
 /**
- * The scroll offset after a wheel. A positive delta moves toward the end of the
- * text. Text that fits in the view stays at 0, and the motion stops at either
- * end.
+ * The scroll offset after a wheel.
+ *
+ * `offset` is the current offset, `delta` is the wheel movement, `contentHeight`
+ * is the ink height, and `viewHeight` is the visible sheet. Returns the next
+ * offset. A positive delta moves toward the end of the text. Text that fits in
+ * the view stays at 0, and the motion stops at either end. Does not draw.
  */
 export function inkScroll(offset: number, delta: number, contentHeight: number, viewHeight: number): number {
   const limit = Math.max(0, contentHeight - viewHeight);
@@ -68,8 +76,12 @@ export function inkScroll(offset: number, delta: number, contentHeight: number, 
 }
 
 /**
- * Shift the window so the line the caret is on stays inside the sheet, then stop
- * at the same ends a wheel would.
+ * Shift the window so the line the caret is on stays inside the sheet, then
+ * stop at the same ends a wheel would.
+ *
+ * `offset` is the current offset, `lineTop` and `lineBottom` are the caret
+ * line, `viewHeight` is the visible sheet, and `contentHeight` is the ink
+ * height. Returns the next offset. Does not draw.
  */
 export function inkReveal(
   offset: number,
@@ -92,8 +104,12 @@ export function inkReveal(
 
 /**
  * Wrap text into lines that fit the width, and note which line holds the caret.
- * A newline forces a break. A space at the end of the text stays on the line, so
- * the next key does not insert a second space.
+ *
+ * `text` is the source, `maxWidth` is the wrap width, `caret` is the caret
+ * index or null, and `measure` returns the width of a string. Returns the
+ * wrapped lines. A newline forces a break. A space at the end of the text
+ * stays on the line, so the next key does not insert a second space. Empty
+ * text still returns one empty line. Does not draw.
  */
 export function layoutInk(
   text: string,
@@ -107,8 +123,11 @@ export function layoutInk(
   let index = 0;
 
   /**
-   * Close the line in progress and record the caret when it falls on this line. On
-   * the final line, a caret at the very end still belongs to that line.
+   * Close the line in progress and record the caret when it falls on this line.
+   *
+   * `includeEnd` is true on the final line, so a caret at the very end still
+   * belongs to that line. Returns nothing. Pushes the line and starts the next
+   * one at the current index.
    */
   const push = (includeEnd: boolean): void => {
     let mark: number | null = null;
@@ -164,6 +183,8 @@ export function layoutInk(
 /**
  * The distance from one baseline down to the next, including the gap between
  * lines.
+ *
+ * `size` is the type size. Returns that size plus INK_LINE_GAP. Does not draw.
  */
 function lineStep(size: number): number {
   return size + INK_LINE_GAP;
@@ -172,6 +193,11 @@ function lineStep(size: number): number {
 /**
  * The character index nearest to a point along a line, counted from where that
  * line starts in the source text.
+ *
+ * `line` is the wrapped line, `lineStart` is its source index, `localX` is the
+ * point measured from the start of the line, and `measure` returns widths.
+ * Returns the source index. A point left of the line, or an empty line, returns
+ * lineStart. Does not draw.
  */
 function indexOnLine(line: string, lineStart: number, localX: number, measure: (sample: string) => number): number {
   if (line.length === 0 || localX <= 0) {
@@ -193,8 +219,13 @@ function indexOnLine(line: string, lineStart: number, localX: number, measure: (
 }
 
 /**
- * The character a point hits inside one block. The lines are wrapped the same
- * way they are drawn, and the hit is measured in from the left ink pad.
+ * The character a point hits inside one block.
+ *
+ * `text` is the field, `field` is title or body, `x` and `y` are the canvas
+ * point, `baseline` is the first line's baseline, `size` is the type size,
+ * `maxWidth` is the wrap width, and `measure` returns widths. Returns the
+ * field and character index. The lines are wrapped the same way they are
+ * drawn, and the hit is measured in from the left ink pad. Does not draw.
  */
 function spotInBlock(
   text: string,
@@ -222,8 +253,13 @@ function spotInBlock(
 }
 
 /**
- * The field and character under a canvas point. The origin is the top left,
- * matching paintInk, with the title block above the body.
+ * The field and character under a canvas point.
+ *
+ * `title` and `body` are the two fields, `x` and `y` are the canvas point,
+ * `maxWidth` is the wrap width, `measure` is the body measure, and
+ * `titleMeasure` is the title measure, defaulting to `measure`. Returns the
+ * hit. The origin is the top left, matching paintInk, with the title block
+ * above the body. Does not move the caret.
  */
 export function inkHit(
   title: string,

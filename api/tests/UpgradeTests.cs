@@ -3,8 +3,18 @@ using Xunit;
 
 namespace Quoin.Tests;
 
+/// <summary>
+/// Opening today's stores against a November database must add the later columns and still read the old rows.
+/// </summary>
 public sealed class UpgradeTests
 {
+    /// <summary>
+    /// A November file gains peer ids and link wraps, still lists the old letter, and accepts a new library.
+    /// Edition document writes stay refused after the upgrade.
+    /// </summary>
+    /// <remarks>
+    /// Side effects: creates a temp sqlite file, opens every store against it, writes a new identity and draft, then deletes the file.
+    /// </remarks>
     [Fact]
     public void A_november_database_gains_the_new_columns_and_accepts_a_library()
     {
@@ -12,6 +22,7 @@ public sealed class UpgradeTests
         try
         {
             SeedNovember(path);
+            // Opening each store is the upgrade: constructors add the columns the November schema lacked.
             var drafts = new DraftStore(path);
             _ = new EditionStore(path);
             var identities = new IdentityStore(path);
@@ -20,6 +31,7 @@ public sealed class UpgradeTests
 
             var letters = mail.ForPublicId("0123456789abcdef");
             var letter = Assert.Single(letters);
+            // The old letter had no peer column; after upgrade the peer id is empty and the row still loads.
             Assert.Equal("", letter.PeerPublicId);
             Assert.Equal("eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", letter.Id);
 
@@ -27,6 +39,7 @@ public sealed class UpgradeTests
             using (var wrap = connection.CreateCommand())
             {
                 wrap.CommandText = "SELECT link_wrap FROM editions WHERE id = 'cccccccccccccccccccccccccccccccc';";
+                // The new link_wrap column is present and empty on the November edition.
                 Assert.Equal("", wrap.ExecuteScalar());
             }
 
@@ -40,6 +53,7 @@ public sealed class UpgradeTests
             using (var connection = Open(path))
             using (var update = connection.CreateCommand())
             {
+                // The edition trigger must still refuse a document rewrite after the schema upgrade.
                 update.CommandText = "UPDATE editions SET document_json = '{\"v\":2}' WHERE id = 'cccccccccccccccccccccccccccccccc';";
                 Assert.Throws<SqliteException>(() => update.ExecuteNonQuery());
             }
@@ -54,6 +68,14 @@ public sealed class UpgradeTests
         }
     }
 
+    /// <summary>
+    /// Open a read-write sqlite connection to <paramref name="path"/>.
+    /// </summary>
+    /// <param name="path">Absolute path of the database file.</param>
+    /// <returns>An open connection. The caller disposes it.</returns>
+    /// <remarks>
+    /// Side effects: opens the file.
+    /// </remarks>
     private static SqliteConnection Open(string path)
     {
         var connection = new SqliteConnection("Data Source=" + path);
@@ -64,6 +86,10 @@ public sealed class UpgradeTests
     /// <summary>
     /// Build the November schema, before peer ids and link wraps. Opening the stores has to add those columns and still read the old letter.
     /// </summary>
+    /// <param name="path">Absolute path of the sqlite file to create.</param>
+    /// <remarks>
+    /// Side effects: creates the file and inserts one draft, edition, letter, and credential from 2026-11-14.
+    /// </remarks>
     private static void SeedNovember(string path)
     {
         using var connection = Open(path);

@@ -15,6 +15,10 @@ export type XZ = {
  * A floor point in a placed piece's frame. Forward is local -z, and positive
  * yaw turns counter-clockwise from above, so yaw 0 leaves x and z as they are.
  * The door stand and the writing desk both use this, instead of a second frame.
+ *
+ * `origin` is the piece on the floor. `yaw` is its heading. `local` is the
+ * offset in the piece's frame. Returns the world floor point. Does not move
+ * a mesh.
  */
 export function placedPoint(origin: XZ, yaw: number, local: XZ): XZ {
   const c = Math.cos(yaw);
@@ -44,8 +48,9 @@ export const standLook = { x: 0.05, z: -1.35 };
 // Glass doors on the east wall (centre z WINDOW_Z). Covered side porch runs the length of that wall.
 export const WINDOW_Z = -1.45;
 export const doorThreshold = { x: ROOM.east - 0.55, z: WINDOW_Z };
-// Stance 3: on the covered porch, looking east over the lake.
-export const windowStand = { x: ROOM.east + 1.85, y: 0, z: WINDOW_Z };
+// Stance 3: on the covered porch, looking east over the lake. Pulled back from
+// the rail so the view is not out at the edge.
+export const windowStand = { x: ROOM.east + 1.35, y: 0, z: WINDOW_Z };
 export const windowLook = { x: ROOM.east + 72, z: WINDOW_Z - 11 };
 
 // Covered side porch deck (blueprint): full east wall length, out toward the lake. Terrain/river still key off the
@@ -53,6 +58,8 @@ export const windowLook = { x: ROOM.east + 72, z: WINDOW_Z - 11 };
 export const PORCH_DEPTH = 3.45;
 export const PORCH_INNER_X = ROOM.east + 0.22;
 export const PORCH_OUTER_X = ROOM.east + PORCH_DEPTH;
+// The lake-edge rail in front of the glass doors. The patio walk heads here.
+export const lakeRail = { x: PORCH_OUTER_X - 0.22, z: WINDOW_Z };
 // The east deck continues past the back wall so the porch turns that corner.
 export const PORCH_WRAP_Z = ROOM.back - 0.72;
 export const PORCH_Z1 = ROOM.front - 0.12;
@@ -70,6 +77,9 @@ export const frontLook = { x: FRONT_DOOR_X, z: ROOM.front + 0.15 };
 
 /**
  * A lantern flame breathes. The swing stays small so it never strobes.
+ *
+ * `time` is seconds. `phase` offsets this lantern from the others. Returns a
+ * multiplier near 1. Does not change a light.
  */
 export function lanternFlicker(time: number, phase: number): number {
   const wobble = Math.sin(time * 5.4 + phase) * 0.045 + Math.sin(time * 8.7 + phase * 1.7) * 0.028;
@@ -78,6 +88,9 @@ export function lanternFlicker(time: number, phase: number): number {
 
 /**
  * The visible tongue of the flame. Wider than the light's breath, still short of a strobe.
+ *
+ * `time` is seconds. `phase` offsets this flame from the others. Returns a
+ * signed offset for the tongue. Does not move a mesh.
  */
 export function flameDance(time: number, phase: number): number {
   return Math.sin(time * 11 + phase) * 0.18 + Math.sin(time * 17.5 + phase * 1.4) * 0.09;
@@ -85,6 +98,9 @@ export function flameDance(time: number, phase: number): number {
 
 /**
  * Scale for a distant ridge: wide and low, so the skyline is a soft range rather than a spike.
+ *
+ * `radius` is the ridge's ground size. `height` is its rise. Returns the x, y,
+ * and z scale. Does not place a mesh.
  */
 export function ridgeScale(radius: number, height: number): { x: number; y: number; z: number } {
   return { x: radius * 1.45, y: height * 0.42, z: radius * 0.85 };
@@ -93,6 +109,9 @@ export function ridgeScale(radius: number, height: number): { x: number; y: numb
 /**
  * Trunk and crown sizes for a pine of height h. The trunk radius does not shrink below
  * 0.32.
+ *
+ * `h` is the pine height. Returns the trunk radius, trunk height, and crown
+ * radius. Does not build a tree.
  */
 export function pineShape(h: number): { trunkRadius: number; trunkHeight: number; crownRadius: number } {
   return {
@@ -115,32 +134,45 @@ export type DoorBeat =
 
 /**
  * From outside the glass pair: step up to the leaves, swing both outward, walk
- * in, and stop at the interior stance. This is the entrance when the yard has
- * no placed door, so the single front leaf stays shut.
+ * in, and stop at the interior stance. The front door is the entrance; these
+ * beats stay for the glass geometry.
+ *
+ * Takes no parameters. Returns the beats in order. Does not walk or swing
+ * the leaves.
  */
 export function glassEntryBeats(): DoorBeat[] {
   const door = { x: ROOM.east, z: WINDOW_Z };
   const outside = { x: ROOM.east + 1.15, z: WINDOW_Z };
   const inward = { x: standLook.x, z: standLook.z };
   return [
+    // Stand just outside the pair, looking at the leaves, before they swing.
     { kind: "step", to: outside, look: door },
     { kind: "open" },
+    // Walk through to the interior stand, still looking into the room.
     { kind: "enter", to: { x: restPoint.x, z: restPoint.z }, look: inward },
     { kind: "stance", to: { x: restPoint.x, z: restPoint.z }, look: inward },
   ];
 }
 
 /**
- * From the night gate: step up to the leaf, swing it outward, walk in, and stop
- * at the interior stance. The door shuts behind you without a look-back.
+ * From the night gate: walk to the foot of the steps, then the covering light
+ * hides the swing. The old stand sat on the deck and ended in the doorway.
+ * The door shuts behind you without a look-back.
+ *
+ * Takes no parameters. Returns the beats in order. The open beat is where
+ * the covering light comes up, so the swing is not seen from the path.
+ * Does not walk or swing the leaf.
  */
 export function doorEntryBeats(): DoorBeat[] {
   const door = { x: FRONT_DOOR_X, z: ROOM.front };
-  const handle = { x: FRONT_DOOR_X + 0.34, z: ROOM.front + 1.45 };
+  // Past the lowest tread (deck 2.55, tread 1.14, half depth 0.21) so the eye stays outside the porch.
+  const approach = { x: FRONT_DOOR_X, z: ROOM.front + 4.6 };
   const inward = { x: standLook.x, z: standLook.z };
   return [
-    { kind: "step", to: handle, look: door },
+    // Stop at the foot of the steps, looking at the door, still off the deck.
+    { kind: "step", to: approach, look: door },
     { kind: "open" },
+    // After the light covers the swing, walk in to the interior stand.
     { kind: "enter", to: { x: restPoint.x, z: restPoint.z }, look: inward },
     { kind: "stance", to: { x: restPoint.x, z: restPoint.z }, look: inward },
   ];
@@ -161,6 +193,9 @@ export const FRONT_POST_Z = FRONT_STONE_Z + FRONT_STONE_DEPTH / 2 + 0.02 + FRONT
 /**
  * Yaw that looks from one floor point toward another. Zero when the points are the same.
  * Forward is -z.
+ *
+ * `from` is the stand. `to` is the look point. Returns the yaw in radians.
+ * Does not turn the camera.
  */
 export function yawToFace(from: XZ, to: XZ): number {
   const dx = to.x - from.x;
@@ -206,17 +241,46 @@ export type Gaze = {
 
 /**
  * Three porch posts: the two ends of the lake edge, and the point halfway between them.
+ *
+ * `nearZ` and `farZ` are the ends of the lake edge. Returns the three z
+ * positions, near, middle, then far. Does not place posts.
  */
 export function porchSupportZs(nearZ: number, farZ: number): [number, number, number] {
   return [nearZ, (nearZ + farZ) / 2, farZ];
 }
 
+// Just inside the lake rail, so the roof and the rail still frame the valley.
+const PORCH_FRAME_INSET = 0.85;
+
 /**
- * Samples the walk from the interior stand, through the glass doors, to the porch. The
- * floor stays at y = 0.
+ * The glass-door exit. The via point sits in the opening. The stand is at the
+ * railing edge. The look point is the valley. A straight line from the table to
+ * the old porch stand crosses the east wall beside the doors.
+ *
+ * Takes no parameters. Returns the via in the opening, the stand inset from
+ * the lake rail, and the valley look. Does not walk.
+ */
+export function patioWalk(): { via: XZ; stand: XZ; look: XZ } {
+  return {
+    // The via sits in the opening so the walk does not cut the east wall.
+    via: doorThreshold,
+    // Inset from the rail so the roof and the rail still frame the valley.
+    stand: { x: lakeRail.x - PORCH_FRAME_INSET, z: lakeRail.z },
+    look: windowLook,
+  };
+}
+
+/**
+ * Samples the walk from the interior stand, through the glass doors, to the rail.
+ * The floor stays at y = 0.
+ *
+ * Takes no parameters. Returns floor samples from the interior stand, through
+ * the opening, to the patio stand. Each sample has floorY 0. Does not move
+ * the camera.
  */
 export function porchRoute(): Array<{ x: number; z: number; floorY: number }> {
-  const points = [restPoint, doorThreshold, windowStand];
+  const exit = patioWalk();
+  const points = [restPoint, exit.via, exit.stand];
   const samples: Array<{ x: number; z: number; floorY: number }> = [];
   for (let i = 0; i < points.length - 1; i += 1) {
     const from = points[i];
@@ -230,6 +294,8 @@ export function porchRoute(): Array<{ x: number; z: number; floorY: number }> {
       samples.push({
         x: from.x + (to.x - from.x) * t,
         z: from.z + (to.z - from.z) * t,
+        // The hall-to-porch floor is flat. A raised sample would lift the eye
+        // toward the lintel.
         floorY: 0,
       });
     }
@@ -241,6 +307,10 @@ export function porchRoute(): Array<{ x: number; z: number; floorY: number }> {
 /**
  * Eye height above the floor, never high enough for the head to meet the lintel
  * even if the floor itself were raised.
+ *
+ * `floorY` is the floor under the feet. `wantEye` is the eye height asked for.
+ * Returns the clamped eye height, at least 0.4 and never above EYE_CLAMP_M
+ * minus the floor. Does not move the camera.
  */
 export function clampedEye(floorY: number, wantEye: number): number {
   return Math.min(wantEye, Math.max(0.4, EYE_CLAMP_M - floorY));
@@ -248,6 +318,9 @@ export function clampedEye(floorY: number, wantEye: number): number {
 
 /**
  * Camera height: the floor plus the eye height.
+ *
+ * `floorY` is the floor under the feet. `eye` is the eye height above that
+ * floor. Returns the camera Y. Does not move the camera.
  */
 export function cameraY(floorY: number, eye: number): number {
   return floorY + eye;
@@ -255,6 +328,9 @@ export function cameraY(floorY: number, eye: number): number {
 
 /**
  * Smoothstep. Zero slope at both ends, so a move does not start or stop with a jerk.
+ *
+ * `k` is the raw progress. Values outside 0..1 clamp. Returns the eased
+ * progress. Does not move anything.
  */
 export function smoothstep(k: number): number {
   const t = Math.min(1, Math.max(0, k));
@@ -263,6 +339,9 @@ export function smoothstep(k: number): number {
 
 /**
  * Shortest-angle blend. A raw lerp spins the long way when the headings wrap past pi.
+ *
+ * `from` and `to` are headings in radians. `k` is the blend, clamped to 0..1.
+ * Returns the heading between them on the short arc. Does not turn the camera.
  */
 export function blendAngle(from: number, to: number, k: number): number {
   const t = Math.min(1, Math.max(0, k));
@@ -279,6 +358,11 @@ export function blendAngle(from: number, to: number, k: number): number {
 /**
  * No vertical bob. Side sway and roll ease in with walking speed and back out
  * when the walker stops. Camera Y is only the clamped eye height.
+ *
+ * `state` is the current gaze. `floorY` is the floor under the feet.
+ * `wantEye` is the eye height asked for. `speed` is walking speed. `dt` is
+ * the frame time in seconds. `snap` jumps to the target instead of easing.
+ * Returns the next gaze. Does not move the camera.
  */
 export function stepGaze(
   state: Gaze,
@@ -291,11 +375,14 @@ export function stepGaze(
   const target = clampedEye(floorY, wantEye);
   const lag = snap ? 1 : 1 - Math.exp(-Math.max(0, dt) / 0.16);
   let eye = snap ? target : state.eye + (target - state.eye) * lag;
+  // Even after easing, the eye stays under the lintel if the floor rises.
   eye = Math.min(eye, EYE_CLAMP_M - floorY);
   const moving = speed > 0.15 ? 1 : 0;
   const gaitLag = snap ? 1 : 1 - Math.exp(-Math.max(0, dt) / 0.28);
   const gait = Math.min(1, Math.max(0, state.gait + (moving - state.gait) * gaitLag));
   const phase = state.phase + Math.max(0, speed) * Math.max(0, dt) * 6;
+  // Side sway and roll follow the gait. There is no vertical bob, so the
+  // camera cannot climb into the lintel while walking.
   const sway = Math.sin(phase) * SWAY_M * gait;
   const roll = Math.sin(phase + 0.4) * SWAY_ROLL * gait;
   return { eye, sway, roll, gait, phase };

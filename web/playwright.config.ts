@@ -1,3 +1,11 @@
+/**
+ * Playwright runs the cabin browser tests against the Vite page.
+ *
+ * One worker, no retries, and a long timeout so a slow hall walk can finish.
+ * The base URL is PLAYWRIGHT_BASE_URL, or http://localhost:5173 when that is
+ * unset. Desktop Chrome, a 1280 by 720 view, and reduced motion are the
+ * defaults. This file declares no functions.
+ */
 import { defineConfig, devices } from "@playwright/test";
 
 export default defineConfig({

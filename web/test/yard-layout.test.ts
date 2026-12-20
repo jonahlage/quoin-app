@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { decodeLayout, encodeLayout } from "../src/yard-layout.ts";
+import { decodeLayout, encodeLayout, layoutFileLine } from "../src/yard-layout.ts";
 import { readYardLayout, writeYardLayout, yardLayoutPath } from "../dev/yard-file.ts";
 
 const vite = readFileSync(new URL("../vite.config.ts", import.meta.url), "utf8");
@@ -16,6 +16,9 @@ const sample = {
   scale: [1, 1, 1] as [number, number, number],
 };
 
+/**
+ * Encoding and decoding a layout keeps piece type, position, rotation, and scale, and a missing cabin line still shows the cabin.
+ */
 test("a layout round-trips piece type, position, rotation, and scale", () => {
   const decoded = decodeLayout(JSON.parse(encodeLayout([sample])));
   assert.equal(decoded.ok, true);
@@ -25,6 +28,9 @@ test("a layout round-trips piece type, position, rotation, and scale", () => {
   }
 });
 
+/**
+ * A lifted or sunk piece keeps its height in the layout file.
+ */
 test("a lifted piece keeps its height in the layout file", () => {
   const high = { ...sample, position: [1.25, 3.5, -3.5] as [number, number, number] };
   const low = { ...sample, type: "rock" as const, position: [0, -1.5, 1] as [number, number, number] };
@@ -39,6 +45,9 @@ test("a lifted piece keeps its height in the layout file", () => {
   }
 });
 
+/**
+ * A position off the grid survives the layout file, including a lifted height.
+ */
 test("a position off the grid survives the layout file", () => {
   const odd = { ...sample, position: [0.13, 1.37, -0.07] as [number, number, number] };
   const text = encodeLayout([odd]);
@@ -52,6 +61,9 @@ test("a position off the grid survives the layout file", () => {
   }
 });
 
+/**
+ * A layout with no cabin line still shows the cabin, and a showing cabin is left out of the file.
+ */
 test("a layout with no cabin line still shows the cabin", () => {
   const decoded = decodeLayout({ pieces: [] });
   assert.equal(decoded.ok, true);
@@ -62,6 +74,9 @@ test("a layout with no cabin line still shows the cabin", () => {
   assert.equal(encodeLayout([]).includes("cabin"), false);
 });
 
+/**
+ * A layout can say the cabin is gone and still round-trip. A cabin value that is not a boolean is refused.
+ */
 test("a layout can say the cabin is gone and still round-trip", () => {
   const text = encodeLayout([], null, false);
   assert.match(text, /"cabin": false/);
@@ -73,10 +88,13 @@ test("a layout can say the cabin is gone and still round-trip", () => {
     assert.equal(decoded.terrain, null);
   }
   assert.equal(decodeLayout({ pieces: [], cabin: "no" }).ok, false);
-  assert.match(vite, /encodeLayout\(read\.pieces, read\.terrain, read\.cabin\)/);
-  assert.match(vite, /encodeLayout\(written\.pieces, written\.terrain, written\.cabin\)/);
+  assert.match(vite, /encodeLayout\(read\.pieces, read\.terrain, read\.cabin, read\.lanterns\)/);
+  assert.match(vite, /encodeLayout\(written\.pieces, written\.terrain, written\.cabin, written\.lanterns\)/);
 });
 
+/**
+ * A saved yard keeps a single table. A second table is dropped, and other pieces stay.
+ */
 test("a saved yard keeps a single table", () => {
   const table = {
     type: "table" as const,
@@ -93,6 +111,9 @@ test("a saved yard keeps a single table", () => {
   }
 });
 
+/**
+ * A layout rejects an unknown piece and a size of zero.
+ */
 test("a layout rejects an unknown piece and a bad size", () => {
   const unknown = decodeLayout({
     pieces: [{ type: "dragon", position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }],
@@ -104,11 +125,15 @@ test("a layout rejects an unknown piece and a bad size", () => {
   assert.equal(huge.ok, false);
 });
 
+/**
+ * Save writes only yard.json, load reads it back, a missing file still shows the cabin, and a bad write leaves the last good yard.
+ */
 test("save writes only the yard layout file and load reads it back", () => {
   const root = mkdtempSync(path.join(tmpdir(), "quoin-yard-"));
   try {
     const file = yardLayoutPath(root);
     assert.equal(path.basename(file), "yard.json");
+    // A missing file is an empty yard with the cabin still showing.
     const missing = readYardLayout(root);
     assert.equal(missing.ok, true);
     if (missing.ok) {
@@ -137,6 +162,7 @@ test("save writes only the yard layout file and load reads it back", () => {
     const restored = writeYardLayout(root, encodeLayout([sample]));
     assert.equal(restored.ok, true);
     assert.equal(readFileSync(file, "utf8").includes("cabin"), false);
+    // A refused write must leave the last good yard on disk.
     const refused = writeYardLayout(root, "{\"pieces\":[{\"type\":\"dragon\"}]}");
     assert.equal(refused.ok, false);
     const still = readYardLayout(root);
@@ -149,6 +175,19 @@ test("save writes only the yard layout file and load reads it back", () => {
   }
 });
 
+/**
+ * Import says to choose a layout file, and the builder posts that line.
+ */
+test("import says to choose a layout file", () => {
+  assert.equal(layoutFileLine(), "Choose a layout file.");
+  const page = readFileSync(new URL("../src/builder.ts", import.meta.url), "utf8");
+  const click = page.slice(page.indexOf('"#builder-import-open"'), page.indexOf("Imported the yard."));
+  assert.match(click, /layoutFileLine\(/);
+});
+
+/**
+ * The yard file is written by the Vite dev server. The cabin API does not serve that path.
+ */
 test("the yard file is written by the dev server, not the cabin API", () => {
   assert.match(vite, /apply:\s*"serve"/);
   assert.match(vite, /\/dev\/yard-layout/);

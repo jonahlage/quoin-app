@@ -2,14 +2,16 @@ import { arrivalBlocked, arrivalBlockedNotice } from "./arrival-gate";
 import { placeEar, playFoley, playSip, setSoundMuted, soundMuted, startAmbience } from "./ambience";
 import { holdActions, type HoldPermission } from "./delivery-actions";
 import { canonicalize, EMPTY_DOCUMENT, markFits } from "./document";
-import { friendLine, parseFriends, removeFriend, upsertFriend, type FriendRow } from "./friends";
+import { blankFriendLine, friendIdBlank, friendIdSelf, friendLine, ownFriendLine, parseFriends, removeFriend, upsertFriend, type FriendRow } from "./friends";
 import { mountHall } from "./hall";
 import { notifySent, onSendRecipients, selectRecipient, selectedRecipient, sendRecipients, setAfterSend, setSendRecipients } from "./send-picker";
 import { sheetsFor, shiftMm } from "./imposition";
 import { sessionKeysToClear } from "./cabin-session";
+import { guideView, markGuideDone, type GuidePlace } from "./cabin-guide";
 import { encodeExtensions } from "./credential-json";
 import { loadIdentity, loadIdentityFor, saveIdentity, clearIdentity } from "./key-store";
 import { composeLetter, deliveryNotice, holderShelfLabel, nextRound, roundsUntouched } from "./letter-page";
+import { openedScrollNotice } from "./opened-notice";
 import { getCipherBlob, listLetters, putCipherBlob, receiveLetter, sectionBytes, sendLetter, updateLetter, type LetterSectionView, type LetterView, type PermissionName } from "./mailbox";
 import { openBackup, openWithRaw, packStoredBackup, recoveryPhrase, sealBackup, sealWithRaw, splitStoredBackup, type KeyBackup } from "./recovery";
 import { appendPlate } from "./plates";
@@ -51,9 +53,13 @@ import {
 /**
  * Finds a required element and throws if it is missing, so the rest of the desk can use the
  * node without a null check.
+ *
+ * `selector` is the CSS selector. Returns the matching element. Throws when nothing matches.
+ * Does not create the node.
  */
 function required<T extends Element>(selector: string): T {
   const found = document.querySelector<T>(selector);
+  // The desk markup is fixed, so a missing node is a broken page, not a case to skip.
   if (!found) {
     throw new Error("Missing " + selector);
   }
@@ -70,7 +76,6 @@ const shiftValue = required<HTMLElement>("#shift-value");
 const sideButton = required<HTMLButtonElement>("#side");
 const foldButton = required<HTMLButtonElement>("#fold");
 const sealButton = required<HTMLButtonElement>("#seal");
-const revokeButton = required<HTMLButtonElement>("#revoke");
 const proofLink = required<HTMLInputElement>("#proof-link");
 const paragraphInput = required<HTMLTextAreaElement>("#paragraph");
 const scrollRead = required<HTMLElement>("#scroll-read");
@@ -91,6 +96,7 @@ const gateChoices = required<HTMLElement>("#gate-choices");
 const openSignIn = required<HTMLButtonElement>("#open-sign-in");
 const signInPanel = required<HTMLElement>("#sign-in-panel");
 const recoverCabin = required<HTMLButtonElement>("#recover-cabin");
+const signInBack = required<HTMLButtonElement>("#sign-in-back");
 const signInMore = required<HTMLElement>("#sign-in-more");
 const enterHall = required<HTMLButtonElement>("#enter-hall");
 const signOutButton = required<HTMLButtonElement>("#sign-out");
@@ -103,6 +109,7 @@ const hallBack = required<HTMLButtonElement>("#hall-back");
 const faceTyped = required<HTMLButtonElement>("#face-typed");
 const faceElegant = required<HTMLButtonElement>("#face-elegant");
 const faceMedieval = required<HTMLButtonElement>("#face-medieval");
+const faceChoices = required<HTMLElement>(".face-choices");
 const foldLabel = required<HTMLElement>("#fold .mark-label");
 const picaGrid = required<SVGSVGElement>("#pica-grid");
 const sheetToggle = required<HTMLButtonElement>("#sheet-toggle");
@@ -124,9 +131,7 @@ const coinB = required<HTMLButtonElement>("#coin-b");
 const mug = required<HTMLButtonElement>("#mug");
 const raven = required<HTMLElement>("#raven");
 const arrival = required<HTMLElement>("#arrival");
-const copyButton = required<HTMLButtonElement>("#copy-proof");
 const soundToggle = required<HTMLButtonElement>("#sound-toggle");
-const sendFriendButton = required<HTMLButtonElement>("#send-friend");
 const sendPanel = required<HTMLElement>("#send-panel");
 const friendsPanel = required<HTMLElement>("#friends-panel");
 const friendList = required<HTMLElement>("#friend-list");
@@ -149,6 +154,12 @@ const sendAddButton = required<HTMLButtonElement>("#send-add");
 const backupPanel = required<HTMLElement>("#backup-panel");
 const backupWords = required<HTMLElement>("#backup-words");
 const backupDone = required<HTMLButtonElement>("#backup-done");
+const cabinGuide = required<HTMLElement>("#cabin-guide");
+const guideStepText = required<HTMLElement>("#cabin-guide-step");
+const guideCount = required<HTMLElement>("#cabin-guide-count");
+const guideBody = required<HTMLElement>("#cabin-guide-body");
+const guideNext = required<HTMLButtonElement>("#cabin-guide-next");
+const guideSkip = required<HTMLButtonElement>("#cabin-guide-skip");
 const restoreKeys = required<HTMLButtonElement>("#restore-keys");
 const unlockPasskey = required<HTMLButtonElement>("#unlock-passkey");
 const restorePhrase = required<HTMLInputElement>("#restore-phrase");
@@ -211,12 +222,16 @@ let foldOrigin: FoldOrigin = "book";
 /**
  * Aligns the writing surface with the open scroll. A proof or an arrival is centered instead,
  * and a capture or any other view is left where it is.
+ *
+ * Takes no parameters. Returns nothing. Moves the volume onto the hall scroll, or centers a
+ * proof or arrival. Leaves a capture or any other view where it is.
  */
 function placeWriting(): void {
   if (volume.classList.contains("is-capture")) {
     return;
   }
 
+  // A proof or an arrival is centered on the desk, not laid on the hall scroll.
   if (!proofRoot.hidden || !arrival.hidden) {
     volume.style.left = "50%";
     volume.style.top = "7%";
@@ -245,10 +260,14 @@ function placeWriting(): void {
 /**
  * Shows the new-scroll button only on an empty table, and places it on the hall's empty-table
  * mark, or in the middle of the view when that mark is missing.
+ *
+ * Takes no parameters. Returns nothing. Hides the new-scroll button unless the table is empty,
+ * then places it on the hall mark or in the middle of the view.
  */
 function placeEmptyCta(): void {
   const empty = document.body.dataset.empty === "1";
   newScrollButton.hidden = !empty;
+  // The empty table is the only place a new scroll starts.
   if (!empty) {
     return;
   }
@@ -267,6 +286,9 @@ function placeEmptyCta(): void {
 const hall = mountHall(stage, {
   /**
    * Opens the scroll the reader picked from the shelf, and reports a failure in the status line.
+   *
+   * `id` is the draft id. Returns nothing. Opens that scroll from the shelf and reports a
+   * failure in the status line.
    */
   onOpenScroll(id: string) {
     takeFromShelf(id).catch(() => {
@@ -275,6 +297,9 @@ const hall = mountHall(stage, {
   },
   /**
    * Starts a blank scroll from the empty table, and reports a failure in the status line.
+   *
+   * Takes no parameters. Returns nothing. Starts a blank scroll and reports a failure in the
+   * status line.
    */
   onNewScroll() {
     startFromOutline().catch(() => {
@@ -283,12 +308,17 @@ const hall = mountHall(stage, {
   },
   /**
    * Plays the coin sound the hall asked for.
+   *
+   * Takes no parameters. Returns nothing. Plays the coin sound.
    */
   onCoin() {
     burst("coin");
   },
   /**
    * Plays the recorded sip, or the synthesized mug sound when that recording does not play.
+   *
+   * Takes no parameters. Returns nothing. Plays the recorded sip, or the synthesized mug sound
+   * when that recording does not play.
    */
   onSip() {
     if (!playSip()) {
@@ -297,6 +327,8 @@ const hall = mountHall(stage, {
   },
   /**
    * Plays the wing sound the hall asked for.
+   *
+   * Takes no parameters. Returns nothing. Plays the wing sound.
    */
   onWing() {
     burst("wing");
@@ -304,6 +336,9 @@ const hall = mountHall(stage, {
   /**
    * Refreshes the toolbar after the hall changes view, and repaints the ink when the table or
    * the open page is showing.
+   *
+   * Takes no parameters. Returns nothing. Refreshes the toolbar and, on the table or the open
+   * page, repaints the ink.
    */
   onView() {
     syncBar();
@@ -314,6 +349,9 @@ const hall = mountHall(stage, {
   /**
    * Keeps the writing surface, the empty-table button, and the ear lined up with the hall on
    * each frame.
+   *
+   * Takes no parameters. Returns nothing. Lines the writing surface, the empty-table button,
+   * and the ear up with the hall.
    */
   onFrame() {
     placeWriting();
@@ -322,6 +360,8 @@ const hall = mountHall(stage, {
   },
   /**
    * Plays a footstep as the view moves through the hall.
+   *
+   * Takes no parameters. Returns nothing. Plays a footstep.
    */
   onStep() {
     burst("step");
@@ -329,12 +369,16 @@ const hall = mountHall(stage, {
   /**
    * Does nothing on its own. Cricket sound already follows the open doors, so this hook must not
    * start a second bed.
+   *
+   * Takes no parameters. Returns nothing. Does not start a second cricket bed.
    */
   onCrickets() {
     // Crickets are part of the outdoor bed, which follows the open doors.
   },
   /**
    * Opens the letter that was waiting once the hall finishes breaking its seal.
+   *
+   * Takes no parameters. Returns nothing. Opens the waiting letter when one is pending.
    */
   onBreakSeal() {
     const letter = pendingDelivery;
@@ -347,11 +391,16 @@ const hall = mountHall(stage, {
   /**
    * Opens the page for writing, focuses the title or the body, and shows the writing hint the
    * first time.
+   *
+   * Takes no parameters. Returns nothing. Opens the page for writing, focuses a field, and
+   * shows the writing hint the first time. A sealed scroll is left alone.
    */
   onRead() {
     if (hall.sealed()) {
       return;
     }
+
+    // A sealed scroll is not opened for writing.
 
     resumeAudio();
     void hall.readPage().then(() => {
@@ -376,6 +425,9 @@ const hall = mountHall(stage, {
   /**
    * Moves the caret to the title or the body at the requested index. A read-only field is left
    * alone.
+   *
+   * `field` is title or body, and `index` is the caret. Returns nothing. Moves the caret unless
+   * the field is read-only.
    */
   onPlaceCaret(field, index) {
     const input = field === "title" ? titleInput : paragraphInput;
@@ -390,6 +442,9 @@ const hall = mountHall(stage, {
   },
   /**
    * Enters the hall from the gate, and reports a failure in the status line.
+   *
+   * Takes no parameters. Returns nothing. Enters the hall from the gate and reports a failure
+   * in the status line.
    */
   onEnterDoor() {
     enterFromGate().catch(() => {
@@ -398,6 +453,8 @@ const hall = mountHall(stage, {
   },
   /**
    * Plays the door sound when the gate shuts.
+   *
+   * Takes no parameters. Returns nothing. Plays the door sound.
    */
   onDoorShut() {
     burst("door");
@@ -429,7 +486,6 @@ let book: Book = {
   face: "typed",
   blocks: [],
 };
-let sealedProofId = "";
 let sealStep: "" | "name" | "after" | "send" | "delivery" = "";
 let deliveryHold: { permission: HoldPermission; owner: boolean; edited: boolean; letterId: string } | null = null;
 let pendingDelivery: LetterView | null = null;
@@ -459,11 +515,16 @@ let testCabin: TestCabin | null = null;
 /**
  * Starts the inbox poll once, immediately and then every five seconds. A later call does not
  * start a second poll.
+ *
+ * Takes no parameters. Returns nothing. Starts one inbox poll, immediately and then every five
+ * seconds. A later call does not start a second poll.
  */
 function beginInbox(): void {
   if (inboxStarted) {
     return;
   }
+
+  // One poll is enough; a second interval would fetch the same letters twice.
 
   inboxStarted = true;
   window.setInterval(() => {
@@ -507,10 +568,14 @@ let toastTimer = 0;
 /**
  * Clears the status line after a few seconds, but only while it still shows the same message,
  * so a newer line is left up.
+ *
+ * `text` is the message that may still be showing. Returns nothing. Clears the status line
+ * after a few seconds only while that same message is still up.
  */
 function clearToast(text: string): void {
   window.clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => {
+    // A newer message must stay; only this same line is cleared.
     if (state.textContent === text) {
       state.textContent = "";
       state.removeAttribute("title");
@@ -522,6 +587,9 @@ function clearToast(text: string): void {
 /**
  * Writes a status message and cancels any pending clear, so the line stays until something
  * else replaces it.
+ *
+ * `text` is the status message. Returns nothing. Writes the line and cancels any pending clear,
+ * so it stays until something else replaces it.
  */
 function say(text: string): void {
   window.clearTimeout(toastTimer);
@@ -533,12 +601,16 @@ function say(text: string): void {
 /**
  * Focuses the title when it is empty and editable, otherwise the body. Does nothing when the
  * chosen field is read-only.
+ *
+ * Takes no parameters. Returns nothing. Focuses the title when it is empty and editable,
+ * otherwise the body. Leaves a read-only field alone.
  */
 function focusWriting(): void {
   if (titleInput.readOnly && paragraphInput.readOnly) {
     return;
   }
 
+  // An empty title is the first thing to fill; otherwise the body takes the caret.
   const field = !titleInput.readOnly && titleInput.value.trim().length === 0 ? titleInput : paragraphInput;
   if (field.readOnly) {
     return;
@@ -549,6 +621,9 @@ function focusWriting(): void {
 
 /**
  * Shows a notice in the status line and lets it fade after a few seconds.
+ *
+ * `text` is the notice. Returns nothing. Shows it in the status line and lets it fade after a
+ * few seconds.
  */
 function notice(text: string): void {
   state.textContent = text;
@@ -560,6 +635,9 @@ function notice(text: string): void {
 
 /**
  * Shows an error in the status line and lets it fade after a few seconds.
+ *
+ * `text` is the error. Returns nothing. Shows it in the status line and lets it fade after a
+ * few seconds.
  */
 function fail(text: string): void {
   state.textContent = text;
@@ -571,6 +649,8 @@ function fail(text: string): void {
 
 /**
  * Checks that a value is a plain object, so later parsers can read its fields.
+ *
+ * `value` is the unknown payload. Returns true for a plain object. Does not change the page.
  */
 function isRecord(value: unknown): value is LooseBlock {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -578,6 +658,9 @@ function isRecord(value: unknown): value is LooseBlock {
 
 /**
  * Reads the token from a /p/ path. Returns empty when the path is not a single proof segment.
+ *
+ * Takes no parameters. Returns the token from a /p/ path, or empty when the path is not a
+ * single proof segment. Does not change the page.
  */
 function proofToken(): string {
   const path = window.location.pathname;
@@ -594,12 +677,16 @@ function proofToken(): string {
   try {
     return decodeURIComponent(token);
   } catch {
+    // A broken percent-escape is not a proof token.
     return "";
   }
 }
 
 /**
  * Reads a 32-character draft id from the URL hash, and ignores any other hash.
+ *
+ * Takes no parameters. Returns a 32-character draft id from the URL hash, or empty for any
+ * other hash. Does not change the page.
  */
 function draftIdFromHash(): string {
   const raw = window.location.hash.startsWith("#")
@@ -610,6 +697,9 @@ function draftIdFromHash(): string {
 
 /**
  * Reads a 32-character draft id from a response body, or empty when the body has none.
+ *
+ * `body` is a response payload. Returns a 32-character draft id, or empty when the body has
+ * none. Does not change the page.
  */
 function draftId(body: unknown): string {
   if (!isRecord(body)) {
@@ -622,6 +712,9 @@ function draftId(body: unknown): string {
 
 /**
  * Keeps an elegant or medieval face, and uses the typed face for anything else.
+ *
+ * `value` is a stored face. Returns elegant or medieval when those were stored, otherwise the
+ * typed face. Does not change the page.
  */
 function faceOf(value: unknown): Face {
   if (value === "elegant" || value === "medieval") {
@@ -634,9 +727,13 @@ function faceOf(value: unknown): Face {
 /**
  * Puts the chosen typeface on the sheet, reader, proof, and open book, and marks the matching
  * face button pressed.
+ *
+ * `face` is the chosen typeface. Returns nothing. Puts that face on the sheet, reader, proof,
+ * and open book, and marks the matching button pressed.
  */
 function applyFace(face: Face): void {
   const name = face === "elegant" ? "face-elegant" : face === "medieval" ? "face-medieval" : "face-typed";
+  // One face class is kept on every writing surface so the ink matches.
   for (const el of [sheet, reader, proofRoot, openBook]) {
     el.classList.remove("face-typed", "face-elegant", "face-medieval");
     el.classList.add(name);
@@ -649,6 +746,9 @@ function applyFace(face: Face): void {
 
 /**
  * Returns the font stack the hall should paint so the ink matches the chosen face.
+ *
+ * `face` is the chosen typeface. Returns the font stack the hall should paint. Does not change
+ * the page.
  */
 function inkFace(face: Face): string {
   if (face === "elegant") {
@@ -664,6 +764,9 @@ function inkFace(face: Face): string {
 
 /**
  * Stores the face on the open book, applies it to the surfaces, and repaints the ink.
+ *
+ * `face` is the chosen typeface. Returns nothing. Stores it on the open book, applies it to the
+ * surfaces, and repaints the ink.
  */
 function chooseFace(face: Face): void {
   book.face = face;
@@ -674,6 +777,9 @@ function chooseFace(face: Face): void {
 
 /**
  * Accepts 4, 8, or 16 pages and treats any other value as eight, which is the desk default.
+ *
+ * `value` is a stored page count. Returns 4, 8, or 16, and treats any other value as eight.
+ * Does not change the page.
  */
 function pageCountOf(value: unknown): 4 | 8 | 16 {
   if (value === 4 || value === 8 || value === 16) {
@@ -686,6 +792,9 @@ function pageCountOf(value: unknown): 4 | 8 | 16 {
 /**
  * Keeps sheet thickness between 0.08 mm and 0.3 mm, rounded to hundredths. A non-finite value
  * becomes 0.1.
+ *
+ * `value` is a thickness in millimetres. Returns a value between 0.08 and 0.3, rounded to
+ * hundredths. A non-finite value becomes 0.1. Does not change the page.
  */
 function clampThickness(value: number): number {
   if (!Number.isFinite(value)) {
@@ -698,6 +807,9 @@ function clampThickness(value: number): number {
 
 /**
  * Shows this library's public id on the friends panel.
+ *
+ * `id` is this library's public id. Returns nothing. Writes the formatted id on the friends
+ * panel.
  */
 function showPublicId(id: string): void {
   friendsPublicId.textContent = formatPublicId(id);
@@ -706,6 +818,10 @@ function showPublicId(id: string): void {
 /**
  * Builds the canonical document from the open title, page count, thickness, and paragraph.
  * Elegant and medieval faces are stored; the typed face is left out.
+ *
+ * Takes no parameters. Returns the canonical document from the open title, page count,
+ * thickness, and paragraph, or null when it cannot be written. Elegant and medieval faces are
+ * stored; the typed face is left out. Does not save.
  */
 function currentCanonical(): string | null {
   const payload: Record<string, unknown> = {
@@ -716,6 +832,7 @@ function currentCanonical(): string | null {
     thicknessMm,
     blocks: blocksForSave(paragraphInput.value),
   };
+  // The typed face is the default, so it is left out of the stored document.
   if (book.face === "elegant" || book.face === "medieval") {
     payload.face = book.face;
   }
@@ -727,6 +844,9 @@ function currentCanonical(): string | null {
 /**
  * Returns the key already in memory, or shares the load that is already running, so callers do
  * not prepare the identity twice.
+ *
+ * Takes no parameters. Returns the key already in memory, or the shared load that is already
+ * running. Callers do not prepare the identity twice. May load the key and start the inbox.
  */
 async function ensureIdentity(): Promise<IdentityKeys | null> {
   if (identityKeys) {
@@ -734,6 +854,7 @@ async function ensureIdentity(): Promise<IdentityKeys | null> {
   }
 
   if (!identityTask) {
+    // Share one in-flight load so two callers do not prepare the identity twice.
     identityTask = prepareIdentity().finally(() => {
       identityTask = null;
     });
@@ -745,6 +866,10 @@ async function ensureIdentity(): Promise<IdentityKeys | null> {
 /**
  * Loads the key that belongs to the library on this desk. If there is no library yet, a key
  * from another library is not published here.
+ *
+ * Takes no parameters. Returns the key that belongs to the library on this desk, or null. If
+ * there is no library yet, a key from another library is not published here. May show the
+ * public id, load friends, and start the inbox.
  */
 async function prepareIdentity(): Promise<IdentityKeys | null> {
   let local: IdentityKeys | null = null;
@@ -779,6 +904,7 @@ async function prepareIdentity(): Promise<IdentityKeys | null> {
 
   const stored = await loadIdentityFor(remoteId);
   const keys = stored ?? (local && local.publicId === remoteId ? local : null);
+  // The signed-in library is the one named by the desk, not whichever key this browser last held.
   if (!keys) {
     showPublicId(remoteId);
     say(elsewhere);
@@ -799,6 +925,10 @@ async function prepareIdentity(): Promise<IdentityKeys | null> {
 /**
  * Publishes this browser's encryption and signing keys. A fresh library is marked so the
  * server can reject a key that already exists.
+ *
+ * `keys` are this browser's keys, and `fresh` marks a new library so the server can reject a
+ * key that already exists. Returns the keys when they were saved, or null. May show the public
+ * id, load friends, and start the inbox.
  */
 async function registerIdentity(keys: IdentityKeys, fresh = false): Promise<IdentityKeys | null> {
   const response = await fetch("/identity", {
@@ -816,6 +946,7 @@ async function registerIdentity(keys: IdentityKeys, fresh = false): Promise<Iden
     }),
   });
   if (response.status === 409) {
+    // A fresh library must not reuse a key the server already has.
     fail(fresh ? "A library with this key is already on this server." : elsewhere);
     return null;
   }
@@ -835,6 +966,9 @@ async function registerIdentity(keys: IdentityKeys, fresh = false): Promise<Iden
 /**
  * Opens a stored draft. An encrypted envelope is decrypted with this browser's key, or
  * reported locked when that fails. A plain envelope or document is read directly.
+ *
+ * `body` is a stored draft. Returns the book, "locked" when this browser cannot decrypt it, or
+ * null. May load the identity. Does not change the page.
  */
 async function openStored(body: unknown): Promise<Book | "locked" | null> {
   if (!isRecord(body)) {
@@ -852,6 +986,7 @@ async function openStored(body: unknown): Promise<Book | "locked" | null> {
       const book = bookFromDocument(JSON.parse(await decryptEnvelope(envelope, keys)));
       return book ?? "locked";
     } catch {
+      // A decrypt failure means this browser does not hold the key, not that the draft is gone.
       return "locked";
     }
   }
@@ -865,6 +1000,9 @@ async function openStored(body: unknown): Promise<Book | "locked" | null> {
 
 /**
  * Accepts a version-1 document and reads its fields. Any other version is ignored.
+ *
+ * `doc` is a stored document. Returns a version-1 book, or null for any other version. Does not
+ * change the page.
  */
 function bookFromDocument(doc: unknown): Book | null {
   if (!isRecord(doc) || doc.version !== 1) {
@@ -877,6 +1015,10 @@ function bookFromDocument(doc: unknown): Book | null {
 /**
  * Copies title, running head, page count, thickness, face, and blocks from a loose document. A
  * block that is not an object rejects the document; a missing block list is an empty book.
+ *
+ * `doc` is a loose document. Returns title, running head, page count, thickness, face, and
+ * blocks. A block that is not an object rejects the document; a missing block list is an empty
+ * book. Does not change the page.
  */
 function readDocument(doc: unknown): Book | null {
   if (!isRecord(doc)) {
@@ -888,6 +1030,7 @@ function readDocument(doc: unknown): Book | null {
   const pageCount = pageCountOf(doc.pageCount);
   const thickness = typeof doc.thicknessMm === "number" ? doc.thicknessMm : 0.1;
   const face = faceOf(doc.face);
+  // A missing block list is an empty book, not a rejected document.
   if (!Array.isArray(doc.blocks)) {
     return {
       version: 1,
@@ -923,6 +1066,8 @@ function readDocument(doc: unknown): Book | null {
 /**
  * Makes a short random id so a new paragraph can be saved without colliding with blocks
  * already on the scroll.
+ *
+ * Takes no parameters. Returns a short random id for a new paragraph. Does not change the page.
  */
 function newBlockId(): string {
   const bytes = new Uint8Array(6);
@@ -937,6 +1082,9 @@ function newBlockId(): string {
 
 /**
  * Appends an element with textContent, so page copy is not parsed as HTML.
+ *
+ * `parent` is the host, `tag` the element name, `className` the class, and `text` the copy.
+ * Returns nothing. Appends the element with textContent, so the copy is not parsed as HTML.
  */
 function addText(parent: HTMLElement, tag: string, className: string, text: string): void {
   const el = document.createElement(tag);
@@ -948,6 +1096,9 @@ function addText(parent: HTMLElement, tag: string, className: string, text: stri
 /**
  * Fills a leaf with its page number, the book title on page one, and the blocks that belong on
  * that page.
+ *
+ * `leaf` is the page host and `page` is the page number. Returns nothing. Fills the leaf with
+ * its folio, the book title on page one, and the blocks that belong on that page.
  */
 function fillPage(leaf: HTMLElement, page: number): void {
   const folio = document.createElement("span");
@@ -965,6 +1116,7 @@ function fillPage(leaf: HTMLElement, page: number): void {
     if (block.page !== page) {
       continue;
     }
+    // Each leaf only draws the blocks that belong on that page.
 
     if (block.kind === "title" && typeof block.text === "string") {
       addText(body, "h2", "block-title", block.text);
@@ -982,6 +1134,9 @@ function fillPage(leaf: HTMLElement, page: number): void {
 
 /**
  * Builds a left or right page leaf and fills it for a press spread.
+ *
+ * `page` is the page number and `edge` is left or right. Returns a filled leaf for a press
+ * spread. Does not attach it to the press.
  */
 function makeLeaf(page: number, edge: "left" | "right"): HTMLElement {
   const leaf = document.createElement("article");
@@ -993,6 +1148,9 @@ function makeLeaf(page: number, edge: "left" | "right"): HTMLElement {
 
 /**
  * Shows the current sheet thickness in millimetres beside the press controls.
+ *
+ * Takes no parameters. Returns nothing. Writes the current sheet thickness in millimetres
+ * beside the press controls.
  */
 function showShift(): void {
   shiftValue.textContent = thicknessMm.toFixed(2) + " mm";
@@ -1000,12 +1158,16 @@ function showShift(): void {
 
 /**
  * Rebuilds the nested spreads for the current side, each with the gutter shift for its sheet.
+ *
+ * Takes no parameters. Returns nothing. Rebuilds the nested spreads for the current side, each
+ * with the gutter shift for its sheet, and updates the thickness label.
  */
 function renderPress(): void {
   const pageCount = selectedPageCount();
   const sheets = sheetsFor(pageCount);
   const next = document.createDocumentFragment();
   for (const spreadSheet of sheets) {
+    // The back of a sheet is a different pair of pages from the front.
     const pair = side === "front" ? spreadSheet.front : spreadSheet.back;
     const spread = document.createElement("div");
     spread.className = "spread";
@@ -1024,6 +1186,10 @@ function renderPress(): void {
 /**
  * Builds one bound page. When that sheet has no gutter shift, the shift variable is cleared so
  * the page does not keep a press offset.
+ *
+ * `pageNumber` is the bound page. Returns that page. When the sheet has no gutter shift, the
+ * shift variable is cleared so the page does not keep a press offset. Does not attach the page
+ * to the reader.
  */
 function buildReaderPage(pageNumber: number): HTMLElement {
   const page = document.createElement("article");
@@ -1041,6 +1207,9 @@ function buildReaderPage(pageNumber: number): HTMLElement {
 
 /**
  * Drops any page turn still in flight and shows the current reader page, clamped to the book.
+ *
+ * Takes no parameters. Returns nothing. Drops any page turn still in flight and shows the
+ * current reader page, clamped to the book.
  */
 function renderReader(): void {
   flipToken += 1;
@@ -1054,6 +1223,9 @@ function renderReader(): void {
 /**
  * Turns to another page. Reduced motion jumps there; otherwise the leaf flips, and a newer
  * turn abandons an older one.
+ *
+ * `to` is the destination page. Returns nothing. Reduced motion jumps there; otherwise the leaf
+ * flips, and a newer turn abandons an older one.
  */
 function turnReader(to: number): void {
   const count = selectedPageCount();
@@ -1061,6 +1233,8 @@ function turnReader(to: number): void {
   if (dest === readerPage || turning) {
     return;
   }
+
+  // A turn already in flight finishes before another starts.
 
   if (prefersReducedMotion()) {
     readerPage = dest;
@@ -1079,6 +1253,7 @@ function turnReader(to: number): void {
   spread.append(under, leaf);
   reader.replaceChildren(spread);
   if (!forward) {
+    // A backward turn starts from the flipped side so the leaf can swing shut.
     leaf.classList.add("is-instant");
     leaf.style.transform = "rotateY(-180deg)";
   }
@@ -1105,6 +1280,9 @@ function turnReader(to: number): void {
 
 /**
  * Reports whether the bound reader is the surface on screen.
+ *
+ * Takes no parameters. Returns whether the bound reader is the surface on screen. Does not
+ * change the page.
  */
 function readerIsOpen(): boolean {
   return readerVisible;
@@ -1112,6 +1290,9 @@ function readerIsOpen(): boolean {
 
 /**
  * Reads the system reduced-motion setting so folds and page turns can skip their animation.
+ *
+ * Takes no parameters. Returns whether the system asks for reduced motion, so folds and page
+ * turns can skip their animation. Does not change the page.
  */
 function prefersReducedMotion(): boolean {
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -1120,6 +1301,9 @@ function prefersReducedMotion(): boolean {
 /**
  * Labels the side control Front or Back to match the press, and marks Back when that side is
  * showing.
+ *
+ * Takes no parameters. Returns nothing. Labels the side control Front or Back to match the
+ * press, and marks Back when that side is showing.
  */
 function updateSideButton(): void {
   sideButton.textContent = side === "front" ? "Front" : "Back";
@@ -1128,6 +1312,9 @@ function updateSideButton(): void {
 
 /**
  * Labels the fold control Fold or Unfold to match whether the reader is open.
+ *
+ * Takes no parameters. Returns nothing. Labels the fold control Fold or Unfold to match whether
+ * the reader is open.
  */
 function updateFoldButton(): void {
   const open = readerIsOpen();
@@ -1137,6 +1324,9 @@ function updateFoldButton(): void {
 
 /**
  * Marks the press and the sheet as folding while a fold is underway.
+ *
+ * `active` is whether a fold is underway. Returns nothing. Marks the press and the sheet as
+ * folding.
  */
 function setFolding(active: boolean): void {
   press.classList.toggle("is-folding", active);
@@ -1146,6 +1336,9 @@ function setFolding(active: boolean): void {
 /**
  * Remembers the sheet and side being folded, and points the reader at the page that fold
  * opens.
+ *
+ * Takes no parameters. Returns nothing. Remembers the sheet and side being folded, and points
+ * the reader at the page that fold opens. A fold already held is left alone.
  */
 function ensureHeld(): void {
   if (held) {
@@ -1159,6 +1352,9 @@ function ensureHeld(): void {
 
 /**
  * Invalidates the fold animation in flight and clears its fallback timer.
+ *
+ * Takes no parameters. Returns nothing. Invalidates the fold animation in flight and clears its
+ * fallback timer.
  */
 function cancelAnimation(): void {
   animToken += 1;
@@ -1171,9 +1367,13 @@ function cancelAnimation(): void {
 
 /**
  * Paints the fold at its current progress: a flat press, a sheet mid-fold, or the open reader.
+ *
+ * Takes no parameters. Returns nothing. Paints the fold at its current progress: a flat press,
+ * a sheet mid-fold, or the open reader.
  */
 function showFoldFrame(): void {
   const wasOpen = readerVisible;
+  // Fully shut is a flat press; fully open is the bound reader.
   if (foldProgress <= 0) {
     readerVisible = false;
     setFolding(false);
@@ -1206,6 +1406,9 @@ function showFoldFrame(): void {
 /**
  * Finishes a fold. Fully open shows the reader, fully shut returns to the sheet and restores
  * its side, and a stop in between stays mid-fold.
+ *
+ * Takes no parameters. Returns nothing. Finishes a fold. Fully open shows the reader, fully
+ * shut returns to the sheet and restores its side, and a stop in between stays mid-fold.
  */
 function applySettled(): void {
   animating = false;
@@ -1233,6 +1436,7 @@ function applySettled(): void {
     setView("sheet");
     renderPress();
   } else {
+    // A stop between the ends stays mid-fold on the sheet.
     readerVisible = false;
     setFolding(true);
     press.classList.add("is-instant");
@@ -1248,6 +1452,9 @@ function applySettled(): void {
 /**
  * Animates the fold fully open when asked to open, and fully shut otherwise. Reduced motion,
  * or a fold already there, snaps to that end.
+ *
+ * `target` is 1 to open and 0 to shut. Returns nothing. Animates the fold to that end. Reduced
+ * motion, or a fold already there, snaps instead.
  */
 function animateTo(target: number): void {
   const next = target >= 1 ? 1 : 0;
@@ -1272,11 +1479,15 @@ function animateTo(target: number): void {
   press.classList.add("is-instant");
   press.style.setProperty("--fold", foldProgress.toFixed(4));
   void press.offsetWidth;
+  // Drop the instant class after a layout so the next fold change can animate.
   press.classList.remove("is-instant");
 
   /**
    * Settles the fold when the press transform ends. Events from other elements, or from a fold
    * that was replaced, are ignored.
+   *
+   * `event` is the transition that ended. Returns nothing. Settles the fold when the press
+   * transform ends. Events from other elements, or from a fold that was replaced, are ignored.
    */
   const finish = (event: TransitionEvent): void => {
     if (event.target !== press || event.propertyName !== "transform" || token !== animToken) {
@@ -1299,6 +1510,8 @@ function animateTo(target: number): void {
       return;
     }
 
+    // The fallback timer settles the fold if transitionend never fires.
+
     press.removeEventListener("transitionend", finish);
     settleTimer = 0;
     foldProgress = next;
@@ -1310,6 +1523,9 @@ function animateTo(target: number): void {
 /**
  * Repaints the press or the reader for the current view. The book, the closed cover, and a
  * proof leave the sheet hidden.
+ *
+ * Takes no parameters. Returns nothing. Repaints the press or the reader for the current view.
+ * The book, the closed cover, and a proof leave the sheet hidden.
  */
 function redraw(): void {
   if (view === "book" || view === "closed") {
@@ -1317,6 +1533,8 @@ function redraw(): void {
     updateFoldButton();
     return;
   }
+
+  // The book and the closed cover keep the press painted underneath, but hidden.
 
   if (view === "proof") {
     updateFoldButton();
@@ -1357,6 +1575,9 @@ function redraw(): void {
 
 /**
  * Clamps a fold amount to the closed-to-open range.
+ *
+ * `value` is a fold amount. Returns it clamped to the closed-to-open range. Does not change the
+ * page.
  */
 function clamp01(value: number): number {
   if (value < 0) {
@@ -1373,11 +1594,17 @@ function clamp01(value: number): number {
 /**
  * Starts a pointer drag that folds the sheet. A proof page, a non-primary button, or a drag
  * already running is ignored.
+ *
+ * `event` is the pointer, `capture` is the element that holds the pointer, and `fromButton` is
+ * whether the fold button started it. Returns nothing. Starts a fold drag. A proof page, a
+ * non-primary button, or a drag already running is ignored.
  */
 function beginScrub(event: PointerEvent, capture: HTMLElement, fromButton: boolean): void {
   if (view !== "sheet" || proofToken() || event.button !== 0 || scrub) {
     return;
   }
+
+  // Folding only starts on the sheet, with the primary button, and not during a proof.
 
   scrub = {
     pointerId: event.pointerId,
@@ -1392,6 +1619,9 @@ function beginScrub(event: PointerEvent, capture: HTMLElement, fromButton: boole
 /**
  * Drives the fold from horizontal movement after a short dead zone, so a click is not treated
  * as a drag.
+ *
+ * `event` is the pointer move. Returns nothing. Drives the fold from horizontal movement after
+ * a short dead zone, so a click is not treated as a drag.
  */
 function moveScrub(event: PointerEvent): void {
   if (!scrub || event.pointerId !== scrub.pointerId) {
@@ -1402,6 +1632,8 @@ function moveScrub(event: PointerEvent): void {
   if (!scrub.moved && Math.abs(dx) < 6) {
     return;
   }
+
+  // A short move is still a click, not a fold drag.
 
   if (!scrub.moved) {
     scrub.moved = true;
@@ -1422,6 +1654,9 @@ function moveScrub(event: PointerEvent): void {
 /**
  * Settles the fold when the pointer is released. A click that never crossed the dead zone is
  * left for the button.
+ *
+ * `event` is the pointer release. Returns nothing. Settles the fold. A click that never crossed
+ * the dead zone is left for the button.
  */
 function endScrub(event: PointerEvent): void {
   if (!scrub || event.pointerId !== scrub.pointerId) {
@@ -1434,6 +1669,7 @@ function endScrub(event: PointerEvent): void {
     return;
   }
 
+  // A drag that almost reached an end snaps shut or open.
   if (foldProgress >= 0.999) {
     foldProgress = 1;
   } else if (foldProgress <= 0.001) {
@@ -1449,6 +1685,10 @@ function endScrub(event: PointerEvent): void {
 /**
  * Listens for a fold drag. The press cancels the browser's own drag; the fold button does not,
  * so a plain click can still toggle the fold.
+ *
+ * `target` is the press or the fold button, and `fromButton` is whether that target is the
+ * button. Returns nothing. Listens for a fold drag. The press cancels the browser's own drag;
+ * the fold button does not, so a plain click can still toggle the fold.
  */
 function bindScrub(target: HTMLElement, fromButton: boolean): void {
   target.addEventListener("pointerdown", (event) => {
@@ -1457,6 +1697,7 @@ function bindScrub(target: HTMLElement, fromButton: boolean): void {
     }
 
     if (!fromButton) {
+      // The press cancels the browser drag; the fold button still needs a click.
       event.preventDefault();
     }
 
@@ -1469,7 +1710,12 @@ function bindScrub(target: HTMLElement, fromButton: boolean): void {
 
 /**
  * Installs a saved book on the desk, clears any held letter, and fills the title, page count,
- * thickness, and first paragraph.
+ * thickness, and first paragraph. Paints that scroll on the shared page so the table does not
+ * keep the previous words.
+ *
+ * `next` is the saved book. Returns nothing. Installs it on the desk, clears any held letter,
+ * fills the title, page count, thickness, and first paragraph, and paints that scroll on the
+ * shared page.
  */
 function applyBook(next: Book): void {
   heldScroll = null;
@@ -1485,6 +1731,7 @@ function applyBook(next: Book): void {
   applyFace(book.face);
   thicknessMm = clampThickness(book.thicknessMm);
   sourceBlocks = book.blocks.map((block) => ({ ...block }));
+  // Keep a copy of the saved blocks so a later save can rewrite only the edited paragraph.
   titleInput.value = book.title;
   pageCountInput.value = String(book.pageCount);
   thicknessInput.value = thicknessMm.toFixed(2);
@@ -1501,10 +1748,13 @@ function applyBook(next: Book): void {
   readerPage = clampPage(readerPage, book.pageCount);
   redraw();
   growParagraph();
+  paintHallInk();
 }
 
 /**
  * Reads the page-count menu as 4, 8, or 16.
+ *
+ * Takes no parameters. Returns the page-count menu as 4, 8, or 16. Does not change the page.
  */
 function selectedPageCount(): 4 | 8 | 16 {
   return pageCountOf(Number(pageCountInput.value));
@@ -1513,11 +1763,15 @@ function selectedPageCount(): 4 | 8 | 16 {
 /**
  * Returns a copy of the blocks with the edited paragraph written in. Blank text removes that
  * paragraph; text with no paragraph yet appends one.
+ *
+ * `text` is the edited paragraph. Returns a copy of the blocks with that paragraph written in.
+ * Blank text removes the paragraph; text with no paragraph yet appends one. Does not save.
  */
 function blocksForSave(text: string): LooseBlock[] {
   const next = sourceBlocks.map((block) => ({ ...block }));
   const index = next.findIndex((block) => block.id === paragraphId && block.kind === "paragraph");
   if (text.length === 0) {
+    // Blank writing removes the paragraph instead of storing an empty block.
     if (index >= 0) {
       next.splice(index, 1);
     }
@@ -1537,6 +1791,10 @@ function blocksForSave(text: string): LooseBlock[] {
 /**
  * Encrypts the open scroll to this library's key, stores it on the draft in the hash, and
  * reloads that copy so the desk matches the server.
+ *
+ * Takes no parameters. Returns true when the open scroll was stored. Encrypts it to this
+ * library's key, stores it on the draft in the hash, and reloads that copy so the desk matches
+ * the server.
  */
 async function save(): Promise<boolean> {
   const id = draftIdFromHash();
@@ -1577,6 +1835,8 @@ async function save(): Promise<boolean> {
     return false;
   }
 
+  // Reload the stored copy so the desk matches what the server kept.
+
   if (!saved) {
     fail("Something went wrong. Try again.");
     return false;
@@ -1588,6 +1848,9 @@ async function save(): Promise<boolean> {
 
 /**
  * Takes the writing capture off the page and tells the hall that writing has stopped.
+ *
+ * Takes no parameters. Returns nothing. Takes the writing capture off the page and tells the
+ * hall that writing has stopped.
  */
 function hideWriting(): void {
   volume.classList.remove("is-capture");
@@ -1599,6 +1862,10 @@ function hideWriting(): void {
  * Paints the title and body the hall should show. An append keeps the original letter and
  * places the caret in the draft; other held letters compose earlier additions after the
  * current text.
+ *
+ * Takes no parameters. Returns nothing. Paints the title and body the hall should show. An
+ * append keeps the original letter and places the caret in the draft; other held letters
+ * compose earlier additions after the current text.
  */
 function paintHallInk(): void {
   const titleFocused = document.activeElement === titleInput;
@@ -1608,6 +1875,7 @@ function paintHallInk(): void {
   let caret = (titleFocused ? titleInput : paragraphInput).selectionStart ?? shownBody.length;
   let field: "title" | "body" = titleFocused ? "title" : "body";
   if (heldScroll && heldScroll.permission === "append") {
+    // An append keeps the original letter and writes the new words after it.
     const composed = composeLetter(heldScroll.originalBody, heldScroll.additions, paragraphInput.value);
     shownTitle = heldScroll.originalTitle;
     shownBody = composed.body;
@@ -1627,6 +1895,10 @@ function paintHallInk(): void {
 /**
  * Shows the controls that belong to the current hall view, sign-in state, and seal or delivery
  * step. Once the gate is hidden, leftover create and sign-in copy is cleared.
+ *
+ * Takes no parameters. Returns nothing. Shows the controls that belong to the current hall
+ * view, sign-in state, and seal or delivery step. Once the gate is hidden, leftover create and
+ * sign-in copy is cleared.
  */
 function syncBar(): void {
   if (proofToken()) {
@@ -1634,6 +1906,8 @@ function syncBar(): void {
     newScrollButton.hidden = true;
     return;
   }
+
+  // A proof link is not the desk, so the writing chrome stays off.
 
   const place = hall.view();
   const signedIn = gate.hidden;
@@ -1692,6 +1966,8 @@ function syncBar(): void {
       hideWriting();
     }
 
+    // A proof still on screen keeps its own surface; otherwise writing stops.
+
     return;
   }
 
@@ -1703,11 +1979,16 @@ function syncBar(): void {
 /**
  * Opens the book for writing and paints its ink, unless a proof or an arrival is covering the
  * desk.
+ *
+ * Takes no parameters. Returns nothing. Opens the book for writing and paints its ink, unless a
+ * proof or an arrival is covering the desk.
  */
 function showWriting(): void {
   if (!proofRoot.hidden || !arrival.hidden) {
     return;
   }
+
+  // A proof or an arrival covers the desk, so writing stays closed.
 
   volume.hidden = false;
   volume.classList.add("is-capture");
@@ -1718,6 +1999,8 @@ function showWriting(): void {
 
 /**
  * Checks that a value is a page count the desk can bind: 4, 8, or 16.
+ *
+ * `value` is a stored page count. Returns true for 4, 8, or 16. Does not change the page.
  */
 function isPageCount(value: unknown): value is 4 | 8 | 16 {
   return value === 4 || value === 8 || value === 16;
@@ -1726,6 +2009,9 @@ function isPageCount(value: unknown): value is 4 | 8 | 16 {
 /**
  * Parses one sealed block. A figure needs a caption and a plate; a title or a paragraph needs
  * text.
+ *
+ * `value` is one sealed block. Returns the parsed block, or null. A figure needs a caption and
+ * a plate; a title or a paragraph needs text. Does not change the page.
  */
 function readProofBlock(value: unknown): ProofBlock | null {
   if (!isRecord(value) || typeof value.id !== "string" || typeof value.kind !== "string" || typeof value.page !== "number") {
@@ -1733,6 +2019,7 @@ function readProofBlock(value: unknown): ProofBlock | null {
   }
 
   if (value.kind === "figure") {
+    // A figure is a plate and a caption, not body text.
     return typeof value.caption === "string" && typeof value.plate === "string"
       ? { id: value.id, kind: value.kind, page: value.page, text: "", caption: value.caption, plate: value.plate }
       : null;
@@ -1747,6 +2034,9 @@ function readProofBlock(value: unknown): ProofBlock | null {
 
 /**
  * Reads a 32-byte proof key from the URL hash. A missing or wrong-length hash is not a key.
+ *
+ * Takes no parameters. Returns a 32-byte proof key from the URL hash, or null when the hash is
+ * missing or the wrong length. Does not change the page.
  */
 function linkKeyFromHash(): Uint8Array | null {
   const raw = window.location.hash.startsWith("#") ? window.location.hash.slice(1) : "";
@@ -1760,11 +2050,16 @@ function linkKeyFromHash(): Uint8Array | null {
   } catch {
     return null;
   }
+  // The proof key is 32 bytes; anything else is not a key.
 }
 
 /**
  * Decrypts one comment with the link key and keeps it only when its range still fits the
  * sealed text.
+ *
+ * `value` is one stored comment, `linkKey` is the proof key, and `plain` is the sealed text.
+ * Returns the comment when it decrypts and its range still fits, otherwise null. Does not
+ * change the page.
  */
 async function readProofMark(value: unknown, linkKey: Uint8Array, plain: string): Promise<ProofMark | null> {
   if (!isRecord(value) || typeof value.id !== "string") {
@@ -1804,6 +2099,8 @@ async function readProofMark(value: unknown, linkKey: Uint8Array, plain: string)
     return null;
   }
 
+  // A comment whose range no longer sits on the sealed text is dropped.
+
   return {
     id: value.id,
     blockId: mark.blockId,
@@ -1816,6 +2113,9 @@ async function readProofMark(value: unknown, linkKey: Uint8Array, plain: string)
 /**
  * Decrypts a proof with the hash key and checks the content hash. On a match it keeps the
  * plaintext and key for a later comment, and returns the book plus comments that still fit.
+ *
+ * `body` is the proof payload. Returns the book plus comments that still fit, or null. On a
+ * match it keeps the plaintext and key for a later comment. Does not draw the proof.
  */
 async function readSealed(body: unknown): Promise<SealedBook | null> {
   if (!isRecord(body) || !Array.isArray(body.marks)) {
@@ -1843,6 +2143,8 @@ async function readSealed(body: unknown): Promise<SealedBook | null> {
   if (hash !== body.contentHash) {
     return null;
   }
+
+  // The hash must match, or the decrypted text is not the sealed scroll.
 
   let parsedDoc: unknown;
   try {
@@ -1883,6 +2185,7 @@ async function readSealed(body: unknown): Promise<SealedBook | null> {
       continue;
     }
 
+    // One bad comment is skipped; the rest of the proof still opens.
     marks.push(parsed);
   }
 
@@ -1899,16 +2202,21 @@ async function readSealed(body: unknown): Promise<SealedBook | null> {
 /**
  * Fills the comment-target menu from the sealed blocks and keeps the current choice when it is
  * still listed. An empty book disables the form.
+ *
+ * `blocks` are the sealed blocks. Returns nothing. Fills the comment-target menu and keeps the
+ * current choice when it is still listed. An empty book disables the form.
  */
 function fillMarkBlocks(blocks: ProofBlock[]): void {
   const previous = markBlock.value;
   markBlock.replaceChildren();
+  // Keep the previous choice if that block is still on the proof.
   for (const block of blocks) {
     const option = document.createElement("option");
     option.value = block.id;
     const preview = block.kind === "figure" ? block.caption : block.text;
     const clipped = preview.length > 24 ? preview.slice(0, 24) : preview;
     option.textContent = clipped.length > 0 ? clipped : block.kind;
+    // A long block is shortened so the menu stays readable.
     markBlock.append(option);
   }
 
@@ -1933,6 +2241,10 @@ function fillMarkBlocks(blocks: ProofBlock[]): void {
 /**
  * Draws the sealed writing as one scroll, with each comment under its block, and refreshes the
  * comment targets. Page numbers stay off this view.
+ *
+ * `sealed` is the opened proof. Returns nothing. Draws the sealed writing as one scroll, with
+ * each comment under its block, and refreshes the comment targets. Page numbers stay off this
+ * view.
  */
 function renderProof(sealed: SealedBook): void {
   // One scroll. textContent only. No page numbers on the screen.
@@ -1968,6 +2280,7 @@ function renderProof(sealed: SealedBook): void {
 
       const note = document.createElement("p");
       note.className = "proof-note";
+      // Each comment sits under the block it belongs to.
       const prefix = mark.label.length > 0 ? mark.label + ". " : "";
       note.textContent = prefix + mark.body;
       article.append(note);
@@ -1980,6 +2293,9 @@ function renderProof(sealed: SealedBook): void {
 
 /**
  * Names the session entry that remembers a proof link has already played its arrival.
+ *
+ * `token` is the proof token. Returns the session entry that remembers this link has already
+ * played its arrival. Does not change storage.
  */
 function arrivalKey(token: string): string {
   return "quoin-arrival:" + token;
@@ -1988,11 +2304,13 @@ function arrivalKey(token: string): string {
 /**
  * Loads a sealed proof, plays the raven arrival the first time this tab sees it, and opens the
  * comment form when the text can be read.
+ *
+ * `token` is the proof token. Returns nothing. Loads the sealed proof, plays the raven arrival
+ * the first time this tab sees it, and opens the comment form when the text can be read.
  */
 async function openProof(token: string): Promise<void> {
   editor.hidden = true;
   proofLink.hidden = true;
-  copyButton.hidden = true;
   gate.hidden = true;
   drafts.hidden = true;
   volume.hidden = false;
@@ -2028,6 +2346,7 @@ async function openProof(token: string): Promise<void> {
   if (!seen) {
     proofRoot.hidden = true;
     await playArrival();
+    // Play the raven once per tab, then remember that this link has arrived.
     sessionStorage.setItem(arrivalKey(token), "1");
     proofRoot.hidden = false;
   }
@@ -2039,6 +2358,10 @@ async function openProof(token: string): Promise<void> {
 /**
  * Seals a comment on the whole chosen block with the proof key and posts it, then reloads the
  * proof. A delete may be empty; any other comment needs text.
+ *
+ * `token` is the proof token. Returns nothing. Seals a comment on the whole chosen block with
+ * the proof key, posts it, and reloads the proof. A delete may be empty; any other comment
+ * needs text.
  */
 async function leaveMark(token: string): Promise<void> {
   const block = proofBlocks.find((item) => item.id === markBlock.value);
@@ -2053,6 +2376,8 @@ async function leaveMark(token: string): Promise<void> {
     fail("Write the comment first.");
     return;
   }
+
+  // A delete may be empty; any other comment needs text.
 
   const payload: Record<string, unknown> = {
     blockId: block.id,
@@ -2116,6 +2441,9 @@ async function leaveMark(token: string): Promise<void> {
 /**
  * Saves the open scroll, seals it, stores the proof link, and asks for a name. The writing
  * surface closes while the wax is set.
+ *
+ * Takes no parameters. Returns nothing. Saves the open scroll, seals it, stores the proof link,
+ * and asks for a name. The writing surface closes while the wax is set.
  */
 async function sealDraft(): Promise<void> {
   const id = draftIdFromHash();
@@ -2174,14 +2502,11 @@ async function sealDraft(): Promise<void> {
     return;
   }
 
-  sealedProofId = payload.proofId;
   proofLink.value = window.location.origin + "/p/" + payload.token + "#" + encodeBase64Url(sealed.linkKey);
-  revokeButton.disabled = false;
   proofLink.hidden = true;
-  copyButton.hidden = true;
-  sendFriendButton.hidden = true;
   tableSealed = true;
   sealStep = "name";
+  // The link key stays in the fragment, which the browser does not send to the server.
   scrollName.value = titleInput.value.trim();
   hideWriting();
   syncBar();
@@ -2193,6 +2518,9 @@ async function sealDraft(): Promise<void> {
 
 /**
  * Limits a number to an inclusive range so a drag cannot tilt the book past its stops.
+ *
+ * `value` is the number, and `min` and `max` are the inclusive stops. Returns the limited
+ * number so a drag cannot tilt the book past its stops. Does not change the page.
  */
 function clampTo(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
@@ -2201,6 +2529,9 @@ function clampTo(value: number, min: number, max: number): number {
 /**
  * Writes the book's pan and tilt onto the volume. The move eases only when the pose is
  * settling and motion is allowed.
+ *
+ * `settle` is whether the pose is coming to rest. Returns nothing. Writes the book's pan and
+ * tilt onto the volume. The move eases only when settling and motion is allowed.
  */
 function applyPose(settle: boolean): void {
   volumeTurn.classList.toggle("is-settling", settle && !prefersReducedMotion());
@@ -2213,6 +2544,9 @@ function applyPose(settle: boolean): void {
 /**
  * Nudges the book back inside the window, with a small margin, when a drag would leave it off
  * the edge.
+ *
+ * Takes no parameters. Returns nothing. Nudges the book back inside the window, with a small
+ * margin, when a drag would leave it off the edge.
  */
 function keepOnScreen(): void {
   const rect = volumeFrame.getBoundingClientRect();
@@ -2222,6 +2556,7 @@ function keepOnScreen(): void {
   let dx = 0;
   let dy = 0;
   if (rect.width <= vw - pad * 2) {
+    // A book that fits is nudged fully inside; a larger book is kept from leaving both edges.
     if (rect.left < pad) {
       dx = pad - rect.left;
     } else if (rect.right > vw - pad) {
@@ -2254,6 +2589,8 @@ function keepOnScreen(): void {
 
 /**
  * Clears pan and tilt so the book sits flat on the desk.
+ *
+ * Takes no parameters. Returns nothing. Clears pan and tilt so the book sits flat on the desk.
  */
 function restPose(): void {
   pose.x = 0;
@@ -2266,6 +2603,9 @@ function restPose(): void {
 /**
  * Selects the visible desk surface and hides the sheet, press, reader, grid, and proof that
  * are not part of that view.
+ *
+ * `next` is the desk surface to show. Returns nothing. Hides the sheet, press, reader, grid,
+ * and proof that are not part of that view.
  */
 function setView(next: DeskView): void {
   view = next;
@@ -2275,6 +2615,7 @@ function setView(next: DeskView): void {
   sheet.hidden = true;
   press.hidden = true;
   reader.hidden = true;
+  // The hall draws the open scroll; the old sheet, press, and reader stay off.
   sheet.classList.remove("is-reader", "is-proof");
   proofRoot.hidden = next !== "proof";
   hidePicaGrid();
@@ -2283,6 +2624,9 @@ function setView(next: DeskView): void {
 
 /**
  * Returns a blank eight-page book with the default thickness and the typed face.
+ *
+ * Takes no parameters. Returns a blank eight-page book with the default thickness and the typed
+ * face. Does not change the page.
  */
 function emptyBook(): Book {
   return {
@@ -2298,6 +2642,9 @@ function emptyBook(): Book {
 
 /**
  * Removes the spine buttons before the shelf is painted again.
+ *
+ * Takes no parameters. Returns nothing. Removes the spine buttons before the shelf is painted
+ * again.
  */
 function clearShelves(): void {
   for (const row of shelfRows) {
@@ -2308,6 +2655,10 @@ function clearShelves(): void {
 /**
  * Adds a spine button for one draft. A locked draft is marked sealed and says this browser
  * does not have its key.
+ *
+ * `row` is one draft and `index` is its place on the shelf. Returns the spine button. A locked
+ * draft is marked sealed and says this browser does not have its key. Places the button on a
+ * shelf row.
  */
 function addSpine(row: ListedDraft, index: number): HTMLButtonElement {
   const button = document.createElement("button");
@@ -2338,11 +2689,15 @@ function addSpine(row: ListedDraft, index: number): HTMLButtonElement {
   });
   const shelfIndex = Math.min(shelfRows.length - 1, Math.floor(index / 6));
   shelfRows[shelfIndex].append(button);
+  // Six spines fill a row; later scrolls go on the next shelf.
   return button;
 }
 
 /**
  * Copies the painted spines into the hall so the room's shelves match the buttons.
+ *
+ * Takes no parameters. Returns nothing. Copies the painted spines into the hall so the room's
+ * shelves match the buttons.
  */
 function publishShelves(): void {
   const rows: { id: string; title: string; note?: string }[] = [];
@@ -2359,6 +2714,8 @@ function publishShelves(): void {
         continue;
       }
 
+      // A spine without an id cannot be opened from the hall.
+
       rows.push({
         id,
         title: button.getAttribute("aria-label") ?? "",
@@ -2372,10 +2729,14 @@ function publishShelves(): void {
 
 /**
  * Rebuilds the visible spines from the draft list and publishes them to the hall.
+ *
+ * `rows` are the drafts. Returns nothing. Rebuilds the visible spines and publishes them to the
+ * hall.
  */
 function paintShelves(rows: ListedDraft[]): void {
   clearShelves();
   const open = visibleDrafts(rows);
+  // Drafts that are away with a friend stay off this shelf.
   for (let index = 0; index < open.length; index += 1) {
     addSpine(open[index], index);
   }
@@ -2385,6 +2746,9 @@ function paintShelves(rows: ListedDraft[]): void {
 
 /**
  * Hides the unused flight stand-in and asks the hall to carry that scroll to the table.
+ *
+ * `id` is the draft id. Returns the hall carry. Hides the unused flight stand-in and asks the
+ * hall to carry that scroll to the table.
  */
 function playTake(id: string): Promise<void> {
   flight.hidden = true;
@@ -2395,6 +2759,9 @@ function playTake(id: string): Promise<void> {
 
 /**
  * Hides the open book and asks the hall to go back to browsing the shelves.
+ *
+ * Takes no parameters. Returns the hall browse. Hides the open book and asks the hall to go
+ * back to browsing the shelves.
  */
 function playReturn(): Promise<void> {
   openBook.classList.remove("is-shutting");
@@ -2405,10 +2772,14 @@ function playReturn(): Promise<void> {
 
 /**
  * Puts the title on the closed cover, plays the stamp, and runs the hall's roll and seal.
+ *
+ * Takes no parameters. Returns nothing. Puts the title on the closed cover, plays the stamp,
+ * and runs the hall's roll and seal.
  */
 async function playSeal(): Promise<void> {
   const title = titleInput.value.trim();
   closedTitle.textContent = title.length > 0 ? title : "Untitled";
+  // The hall draws the wax; the old stamp and wax images stay hidden.
   wax.hidden = true;
   stamp.hidden = true;
   burst("stamp");
@@ -2417,10 +2788,14 @@ async function playSeal(): Promise<void> {
 
 /**
  * Cancels any fold and hides the press so another view can take the desk.
+ *
+ * Takes no parameters. Returns nothing. Cancels any fold and hides the press so another view
+ * can take the desk.
  */
 function resetFold(): void {
   cancelAnimation();
   foldProgress = 0;
+  // Drop the held fold so the next view does not inherit a half-open sheet.
   readerVisible = false;
   held = null;
   readerPage = 1;
@@ -2432,30 +2807,6 @@ function resetFold(): void {
   updateFoldButton();
 }
 
-/**
- * Asks the server to turn off the proof link from the latest seal.
- */
-async function revokeProof(): Promise<void> {
-  if (!sealedProofId) {
-    return;
-  }
-
-  const response = await fetch("/proofs/" + sealedProofId + "/revoke", {
-    method: "POST",
-    headers: {
-      Accept: "application/json",
-      "X-Quoin-Request": "1",
-    },
-    credentials: "same-origin",
-  });
-  if (!response.ok) {
-    fail("That link could not be turned off.");
-    return;
-  }
-
-  say("The link is turned off.");
-}
-
 type ListedDraft = {
   id: string;
   title: string;
@@ -2465,10 +2816,14 @@ type ListedDraft = {
 /**
  * Decodes a base64url string, restoring padding, into bytes for WebAuthn challenges and
  * credential ids.
+ *
+ * `value` is a base64url string. Returns the decoded bytes, with padding restored, for WebAuthn
+ * challenges and credential ids. Does not change the page.
  */
 function bytesFromBase64Url(value: string): Uint8Array<ArrayBuffer> {
   const padded = value.replace(/-/g, "+").replace(/_/g, "/");
   const pad = padded.length % 4 === 0 ? "" : "=".repeat(4 - (padded.length % 4));
+  // WebAuthn strings drop padding; atob needs it restored.
   const binary = atob(padded + pad);
   const bytes = new Uint8Array(new ArrayBuffer(binary.length));
   for (let i = 0; i < binary.length; i += 1) {
@@ -2480,6 +2835,9 @@ function bytesFromBase64Url(value: string): Uint8Array<ArrayBuffer> {
 
 /**
  * Encodes bytes as base64url without padding, for credential JSON sent to the server.
+ *
+ * `buffer` is the bytes. Returns base64url without padding, for credential JSON sent to the
+ * server. Does not change the page.
  */
 function base64Url(buffer: BufferSource): string {
   const bytes = ArrayBuffer.isView(buffer)
@@ -2491,11 +2849,15 @@ function base64Url(buffer: BufferSource): string {
   }
 
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+  // Credential JSON uses base64url without padding.
 }
 
 /**
  * Copies the authenticator-selection fields the browser accepts. A value that is not an object
  * is ignored.
+ *
+ * `value` is the server's authenticator-selection object. Returns the fields the browser
+ * accepts, or null when the value is not an object. Does not change the page.
  */
 function selectionOf(value: unknown): AuthenticatorSelectionCriteria | null {
   if (!isRecord(value)) {
@@ -2506,6 +2868,8 @@ function selectionOf(value: unknown): AuthenticatorSelectionCriteria | null {
   if (value.authenticatorAttachment === "platform" || value.authenticatorAttachment === "cross-platform") {
     selection.authenticatorAttachment = value.authenticatorAttachment;
   }
+
+  // Unknown authenticator fields are left out so the browser does not reject the options.
 
   if (value.residentKey === "discouraged" || value.residentKey === "preferred" || value.residentKey === "required") {
     selection.residentKey = value.residentKey;
@@ -2529,11 +2893,16 @@ function selectionOf(value: unknown): AuthenticatorSelectionCriteria | null {
 /**
  * Turns the server's registration payload into WebAuthn creation options. A missing or
  * mistyped field rejects the whole payload.
+ *
+ * `body` is the server's registration payload. Returns WebAuthn creation options, or null when
+ * a field is missing or mistyped. Does not start the ceremony.
  */
 function creationOptions(body: unknown): PublicKeyCredentialCreationOptions | null {
   if (!isRecord(body) || !isRecord(body.rp) || !isRecord(body.user) || typeof body.challenge !== "string") {
     return null;
   }
+
+  // A missing or mistyped field rejects the whole payload rather than guessing.
 
   if (typeof body.rp.name !== "string" || typeof body.user.id !== "string") {
     return null;
@@ -2583,6 +2952,7 @@ function creationOptions(body: unknown): PublicKeyCredentialCreationOptions | nu
   }
 
   if (Array.isArray(body.excludeCredentials)) {
+    // Excluded credentials are optional; a bad one still rejects the payload.
     const excluded: PublicKeyCredentialDescriptor[] = [];
     for (const item of body.excludeCredentials) {
       if (!isRecord(item) || item.type !== "public-key" || typeof item.id !== "string") {
@@ -2601,6 +2971,9 @@ function creationOptions(body: unknown): PublicKeyCredentialCreationOptions | nu
 /**
  * Turns the server's sign-in payload into WebAuthn request options. A bad challenge or allowed
  * credential rejects the payload.
+ *
+ * `body` is the server's sign-in payload. Returns WebAuthn request options, or null when the
+ * challenge or an allowed credential is bad. Does not start the ceremony.
  */
 function assertionOptions(body: unknown): PublicKeyCredentialRequestOptions | null {
   if (!isRecord(body) || typeof body.challenge !== "string") {
@@ -2630,6 +3003,8 @@ function assertionOptions(body: unknown): PublicKeyCredentialRequestOptions | nu
     return options;
   }
 
+  // An omitted allow-list lets the authenticator pick a resident key.
+
   const allowed: PublicKeyCredentialDescriptor[] = [];
   for (const item of body.allowCredentials) {
     if (!isRecord(item) || item.type !== "public-key" || typeof item.id !== "string") {
@@ -2646,6 +3021,9 @@ function assertionOptions(body: unknown): PublicKeyCredentialRequestOptions | nu
 /**
  * Keeps only the authenticator transport names WebAuthn defines, so an unexpected string is
  * not sent back.
+ *
+ * `values` are transport names from the authenticator. Returns only the names WebAuthn defines,
+ * so an unexpected string is not sent back. Does not change the page.
  */
 function knownTransports(values: string[]): AuthenticatorTransport[] {
   const names = new Set(["ble", "hybrid", "internal", "nfc", "usb"]);
@@ -2654,6 +3032,7 @@ function knownTransports(values: string[]): AuthenticatorTransport[] {
     if (names.has(value)) {
       transports.push(value as AuthenticatorTransport);
     }
+    // An unexpected transport name is dropped rather than sent back.
   }
 
   return transports;
@@ -2662,6 +3041,9 @@ function knownTransports(values: string[]): AuthenticatorTransport[] {
 /**
  * Serializes a new passkey attestation, including its transports, as the JSON the credentials
  * endpoint expects.
+ *
+ * `credential` is the new passkey. Returns the JSON the credentials endpoint expects, including
+ * transports. Throws when the response is not an attestation. Does not send it.
  */
 function attestationBody(credential: PublicKeyCredential): string {
   const response = credential.response;
@@ -2672,6 +3054,7 @@ function attestationBody(credential: PublicKeyCredential): string {
   const transports = typeof response.getTransports === "function"
     ? knownTransports(response.getTransports())
     : [];
+  // Older authenticators do not report transports.
   return JSON.stringify({
     id: credential.id,
     rawId: base64Url(credential.rawId),
@@ -2688,6 +3071,10 @@ function attestationBody(credential: PublicKeyCredential): string {
 /**
  * Serializes a passkey assertion, and includes the user handle when the authenticator sent
  * one.
+ *
+ * `credential` is the signed-in passkey. Returns the JSON for the sessions endpoint, including
+ * the user handle when the authenticator sent one. Throws when the response is not an
+ * assertion. Does not send it.
  */
 function assertionBody(credential: PublicKeyCredential): string {
   const response = credential.response;
@@ -2704,6 +3091,8 @@ function assertionBody(credential: PublicKeyCredential): string {
     payload.userHandle = base64Url(response.userHandle);
   }
 
+  // The user handle is sent only when the authenticator included one.
+
   return JSON.stringify({
     id: credential.id,
     rawId: base64Url(credential.rawId),
@@ -2716,6 +3105,9 @@ function assertionBody(credential: PublicKeyCredential): string {
 /**
  * Turns a drafts response into shelf rows, decrypting each title when the key is here. One row
  * without a valid id rejects the list.
+ *
+ * `body` is a drafts response. Returns shelf rows, decrypting each title when the key is here,
+ * or null when one row has no valid id. Does not paint the shelf.
  */
 async function listedDrafts(body: unknown): Promise<ListedDraft[] | null> {
   if (!isRecord(body) || !Array.isArray(body.drafts)) {
@@ -2733,6 +3125,8 @@ async function listedDrafts(body: unknown): Promise<ListedDraft[] | null> {
       return null;
     }
 
+    // One bad id rejects the whole list so the shelf is not painted from a partial reply.
+
     const named = await titleOf(item.envelope, keys);
     rows.push({ id: item.id, title: named.title, locked: named.locked });
   }
@@ -2743,12 +3137,17 @@ async function listedDrafts(body: unknown): Promise<ListedDraft[] | null> {
 /**
  * Reads a draft title. An envelope that cannot be opened with the current key is shown as
  * sealed.
+ *
+ * `envelope` is the stored draft and `keys` is this browser's key, or null. Returns the title
+ * and whether the scroll is sealed. An envelope that cannot be opened is shown as sealed. Does
+ * not change the page.
  */
 async function titleOf(envelope: unknown, keys: IdentityKeys | null): Promise<{ title: string; locked: boolean }> {
   const sealed = readEnvelope(envelope);
   if (sealed && keys) {
     try {
       const book = bookFromDocument(JSON.parse(await decryptEnvelope(sealed, keys)));
+      // A title that cannot be opened is shown as sealed, not as a blank spine.
       return book ? { title: book.title, locked: false } : { title: "Sealed", locked: true };
     } catch {
       return { title: "Sealed", locked: true };
@@ -2769,6 +3168,9 @@ async function titleOf(envelope: unknown, keys: IdentityKeys | null): Promise<{ 
 /**
  * Returns to the closed gate, with the choices to create a library or sign in, and clears any
  * entrance that was waiting.
+ *
+ * Takes no parameters. Returns nothing. Returns to the closed gate, with the choices to create
+ * a library or sign in, and clears any entrance that was waiting.
  */
 function showSignedOut(): void {
   editor.hidden = true;
@@ -2786,13 +3188,14 @@ function showSignedOut(): void {
   enterHall.hidden = true;
   signOutButton.hidden = true;
   wax.hidden = true;
-  copyButton.hidden = true;
   hideSend();
   closePopups();
   pendingGateEnter = null;
+  phraseRequired = false;
   if (!new URLSearchParams(window.location.search).get("drafts")) {
     hall.setScrolls([]);
   }
+  // The drafts query keeps a painted shelf for a shot; otherwise the hall is cleared.
   if (!new URLSearchParams(window.location.search).get("shot")) {
     void hall.goGate(false);
   }
@@ -2800,15 +3203,59 @@ function showSignedOut(): void {
   say("");
 }
 
-type GateEnter = { kind: "desk"; draftId: string } | { kind: "shelf"; rows: ListedDraft[]; message: string };
+type GateEnter = { kind: "shelf"; rows: ListedDraft[]; message: string };
 
 let pendingGateEnter: GateEnter | null = null;
+
+// True while the twelve words are required before the front door may open.
+let phraseRequired = false;
+
+/**
+ * Keeps the front door closed and shows the twelve-word form, with Sign out.
+ * The passkey signed in, but this browser does not have the key yet, so a click
+ * on the door does not enter the hall.
+ *
+ * `message` is the status line. Returns nothing. Keeps the front door closed and shows the
+ * twelve-word form, with Sign out. A click on the door does not enter the hall.
+ */
+function showMissingKeyGate(message: string): void {
+  phraseRequired = true;
+  editor.hidden = true;
+  drafts.hidden = true;
+  volume.hidden = true;
+  openBook.hidden = true;
+  closedBook.hidden = true;
+  proofRoot.hidden = true;
+  gate.hidden = false;
+  gateChoices.hidden = true;
+  signInPanel.hidden = false;
+  signInMore.hidden = false;
+  enterHall.hidden = true;
+  signOutButton.hidden = false;
+  wax.hidden = true;
+  hideSend();
+  closePopups();
+  pendingGateEnter = null;
+  hall.setGateOpen(false);
+  if (!new URLSearchParams(window.location.search).get("shot")) {
+    void hall.goGate(false);
+  }
+
+  syncBar();
+  say(message);
+  restorePhrase.focus();
+  // The door stays shut until the twelve words restore the key.
+}
 
 /**
  * Waits at the open door with a message, and remembers whether the next step is a new library
  * or a shelf already loaded.
+ *
+ * `next` is whether the following step is a new library or a loaded shelf, and `message` is the
+ * status line. Returns nothing. Waits at the open door.
  */
 function showAtGateSignedIn(next: GateEnter, message: string): void {
+  phraseRequired = false;
   editor.hidden = true;
   drafts.hidden = true;
   volume.hidden = true;
@@ -2819,22 +3266,34 @@ function showAtGateSignedIn(next: GateEnter, message: string): void {
   enterHall.hidden = false;
   signOutButton.hidden = true;
   wax.hidden = true;
-  copyButton.hidden = true;
   hideSend();
   closePopups();
   pendingGateEnter = next;
   if (!new URLSearchParams(window.location.search).get("shot")) {
     void hall.goGate(true);
   }
+  // Remember the shelf so Enter can show it without fetching again.
   syncBar();
   say(message);
 }
 
 /**
  * Steps through the door into the hall. A shelf that was already loaded is shown as it was;
- * otherwise the shelf is fetched. A new library is told its scroll is ready.
+ * otherwise the shelf is fetched. A new library has no starter scroll.
+ *
+ * Takes no parameters. Returns nothing. Steps through the door into the hall. A shelf that was
+ * already loaded is shown as it was; otherwise the shelf is fetched. A new library has no
+ * starter scroll. The twelve words still required keep the door shut.
  */
 async function enterFromGate(): Promise<void> {
+  // The twelve words are still required, so the door does not open.
+  if (phraseRequired) {
+    enterHall.hidden = true;
+    pendingGateEnter = null;
+    hall.setGateOpen(false);
+    return;
+  }
+
   const pending = pendingGateEnter;
   pendingGateEnter = null;
   enterHall.hidden = true;
@@ -2844,15 +3303,8 @@ async function enterFromGate(): Promise<void> {
   if (!pending) {
     await hall.goStart();
     await loadBookList();
+    // Nothing was waiting, so the shelf is fetched after the walk in.
     say("");
-    syncBar();
-    return;
-  }
-
-  if (pending.kind === "desk") {
-    await hall.goStart();
-    await loadBookList();
-    notice("A new scroll is ready.");
     syncBar();
     return;
   }
@@ -2864,6 +3316,9 @@ async function enterFromGate(): Promise<void> {
 /**
  * Shows the working desk and clears seal, send, and proof chrome. When the hash names a draft,
  * the hall presents that scroll.
+ *
+ * Takes no parameters. Returns nothing. Shows the working desk and clears seal, send, and proof
+ * chrome. When the hash names a draft, the hall presents that scroll.
  */
 function showWorkingDesk(): void {
   gate.hidden = true;
@@ -2877,7 +3332,6 @@ function showWorkingDesk(): void {
   closedBook.classList.remove("is-carried");
   stage.classList.remove("is-to-window");
   proofLink.hidden = true;
-  copyButton.hidden = true;
   hideSend();
   proofRoot.hidden = true;
   proofForm.hidden = true;
@@ -2890,6 +3344,8 @@ function showWorkingDesk(): void {
     hall.presentDraft(openId);
   }
 
+  // The hash names the scroll the hall should lay on the table.
+
   syncBar();
   growParagraph();
 }
@@ -2897,6 +3353,9 @@ function showWorkingDesk(): void {
 /**
  * Hides the editor, the open book, and the proof, shows the shelves, and asks the hall to
  * browse.
+ *
+ * `message` is the status line. Returns nothing. Hides the editor, the open book, and the
+ * proof, shows the shelves, and asks the hall to browse.
  */
 function revealBookList(message: string): void {
   wax.hidden = true;
@@ -2914,17 +3373,20 @@ function revealBookList(message: string): void {
   drafts.classList.remove("is-away", "is-instant");
   drafts.hidden = false;
   proofLink.hidden = true;
-  copyButton.hidden = true;
   hideSend();
   proofRoot.hidden = true;
   proofForm.hidden = true;
   resetFold();
   void hall.browse();
   say(message);
+  // Browsing puts the reader back among the shelves.
 }
 
 /**
  * Paints the given drafts and reveals the shelf with the status message.
+ *
+ * `rows` are the drafts and `message` is the status line. Returns nothing. Paints the drafts
+ * and reveals the shelf.
  */
 function showBookList(rows: ListedDraft[], message: string): void {
   paintShelves(rows);
@@ -2934,6 +3396,9 @@ function showBookList(rows: ListedDraft[], message: string): void {
 /**
  * Fetches this library's drafts onto the shelf. No session returns to the gate. A locked
  * scroll explains that its key is not in this browser.
+ *
+ * Takes no parameters. Returns nothing. Fetches this library's drafts onto the shelf. No
+ * session returns to the gate. A locked scroll explains that its key is not in this browser.
  */
 async function loadBookList(): Promise<void> {
   const response = await fetch("/drafts", {
@@ -2965,12 +3430,16 @@ async function loadBookList(): Promise<void> {
       : rows.length === 0
       ? "This library has no scroll."
       : "";
+  // A locked scroll means the key is not in this browser.
   showBookList(rows, shelfMessage);
 }
 
 /**
  * Saves the open scroll, clears its hash, and returns to the shelf. A move already running is
  * ignored, and a failed save stays on the scroll.
+ *
+ * Takes no parameters. Returns nothing. Saves the open scroll, clears its hash, and returns to
+ * the shelf. A move already running is ignored, and a failed save stays on the scroll.
  */
 async function returnToDesk(): Promise<void> {
   if (moving) {
@@ -3002,6 +3471,7 @@ async function returnToDesk(): Promise<void> {
 
     window.history.replaceState(null, "", window.location.pathname + window.location.search);
     const message = rows.length === 0 ? "This library has no scroll." : "";
+    // Clear the hash so a reload opens the shelf, not the scroll that was just stored.
     paintShelves(rows);
     if (!prefersReducedMotion()) {
       await playReturn();
@@ -3014,16 +3484,34 @@ async function returnToDesk(): Promise<void> {
 }
 
 /**
- * Points the hash at a draft, shows the desk, and opens that scroll.
+ * Points the hash at a draft and installs that scroll's words on the shared page. False when
+ * the scroll cannot be opened or a move started while it was being read. The hash stays put
+ * until the words are installed.
+ *
+ * `id` is the draft id. Returns true when that scroll's words are on the shared page. False
+ * when the scroll cannot be opened or a move started while it was being read. The hash stays
+ * put until the words are installed.
  */
-async function openListed(id: string): Promise<void> {
-  window.location.hash = id;
-  showWorkingDesk();
-  await openDesk();
+async function openListed(id: string): Promise<boolean> {
+  const opened = await openDesk(id);
+  if (!opened) {
+    return false;
+  }
+
+  window.history.replaceState(null, "", window.location.pathname + window.location.search + "#" + id);
+  return true;
+  // The hash is written only after the words are on the page.
 }
 
 /**
- * Carries a shelf scroll to the table and opens it. A take already running is ignored.
+ * Carries a shelf scroll to the table and opens it. The new words are painted before the sheet
+ * is laid flat, so that is what the reader sees as the sheet comes down. The notice names that
+ * scroll. A take already running is ignored, and a move that starts while the scroll is read
+ * leaves the table as it was.
+ *
+ * `id` is the draft id. Returns nothing. Carries that scroll to the table and opens it. The new
+ * words are painted before the sheet is laid flat. A take already running is ignored, and a
+ * move that starts while the scroll is read leaves the table as it was.
  */
 async function takeFromShelf(id: string): Promise<void> {
   if (moving) {
@@ -3032,10 +3520,21 @@ async function takeFromShelf(id: string): Promise<void> {
 
   moving = true;
   try {
+    const opened = await openListed(id);
+    if (!opened) {
+      return;
+    }
+
     tableSealed = false;
     sealStep = "";
     await playTake(id);
-    await openListed(id);
+    if (hall.openId() !== id) {
+      return;
+    }
+
+    // A later move may have taken the table; do not open a scroll that is no longer there.
+    showWorkingDesk();
+    notice(openedScrollNotice(book.title));
   } finally {
     moving = false;
   }
@@ -3044,6 +3543,9 @@ async function takeFromShelf(id: string): Promise<void> {
 /**
  * Registers a passkey for this library. If the authenticator rejects the PRF extension, it
  * tries once more without that extension.
+ *
+ * Takes no parameters. Returns nothing. Registers a passkey for this library. If the
+ * authenticator rejects the PRF extension, it tries once more without that extension.
  */
 async function attachPasskey(): Promise<void> {
   if (!window.PublicKeyCredential) {
@@ -3113,12 +3615,20 @@ async function attachPasskey(): Promise<void> {
 
     fail("That passkey was not accepted.");
     return;
+    // One retry without PRF covers authenticators that reject that extension.
   }
 }
 
 /**
- * Signs in with a passkey and waits at the door with this library's shelf. Too many tries, a
- * cancelled prompt, or a credential the server no longer has will stop the attempt.
+ * Signs in with a passkey. When this browser already has the key, it waits at the open door
+ * with this library's shelf. When the key is missing, the door stays shut and the twelve words
+ * are asked for. Too many tries, a cancelled prompt, or a credential the server no longer has
+ * will stop the attempt.
+ *
+ * Takes no parameters. Returns true when the passkey signed in. When this browser already has
+ * the key, it waits at the open door with this library's shelf. When the key is missing, the
+ * door stays shut and the twelve words are asked for. Too many tries, a cancelled prompt, or a
+ * credential the server no longer has stop the attempt.
  */
 async function signIn(): Promise<boolean> {
   if (!window.PublicKeyCredential) {
@@ -3192,6 +3702,8 @@ async function signIn(): Promise<boolean> {
         return false;
       }
 
+      // A credential the server no longer has cannot be retried as a PRF failure.
+
       if (attempt === 0 && retrySignInWithoutPrf(ceremony.usedPrf, ceremony.prfSecret)) {
         usePrf = false;
         continue;
@@ -3209,8 +3721,15 @@ async function signIn(): Promise<boolean> {
       return false;
     }
 
-    const message = rows.some((row) => row.locked) ? signedInElsewhere : "Signed in.";
-    showAtGateSignedIn({ kind: "shelf", rows, message: rows.some((row) => row.locked) ? signedInElsewhere : "" }, message);
+    if (!identityKeys || rows.some((row) => row.locked)) {
+      showMissingKeyGate(signedInElsewhere);
+      return true;
+    }
+
+    // Sign-in succeeded, but the scrolls stay locked until this browser has the key.
+
+    const shelfMessage = rows.length === 0 ? "This library has no scroll." : "";
+    showAtGateSignedIn({ kind: "shelf", rows, message: shelfMessage }, "Signed in.");
     return true;
   }
 
@@ -3219,6 +3738,9 @@ async function signIn(): Promise<boolean> {
 
 /**
  * Reads an error code from a JSON body, or returns empty when the response is not that shape.
+ *
+ * `response` is the failed reply. Returns an error code from a JSON body, or empty when the
+ * response is not that shape. Does not change the page.
  */
 async function readError(response: Response): Promise<string> {
   try {
@@ -3232,6 +3754,9 @@ async function readError(response: Response): Promise<string> {
 /**
  * Creates an empty encrypted draft and returns its id. A missing key or a failed save returns
  * empty.
+ *
+ * Takes no parameters. Returns the new draft id, or empty when the key is missing or the save
+ * failed. Creates an empty encrypted draft.
  */
 async function postDraft(): Promise<string> {
   const keys = await ensureIdentity();
@@ -3255,11 +3780,16 @@ async function postDraft(): Promise<string> {
   }
 
   return draftId(await response.json());
+  // The empty document is encrypted before it is stored, so the server never sees the writing.
 }
 
 /**
- * Clears any cabin already open, then creates a new key, a passkey, the twelve backup words,
- * and an empty scroll, and waits at the door.
+ * Clears any cabin already open, then creates a new key, a passkey, and the twelve backup
+ * words. The shelf stays empty until the traveler places a scroll, and the door waits.
+ *
+ * Takes no parameters. Returns nothing. Clears any cabin already open, then creates a new key,
+ * a passkey, and the twelve backup words. The shelf stays empty until the traveler places a
+ * scroll, and the door waits.
  */
 async function createDesk(): Promise<void> {
   await forgetCabin();
@@ -3292,24 +3822,127 @@ async function createDesk(): Promise<void> {
   }
 
   await offerBackup();
+  // The twelve words are shown only after the passkey step finished without an error.
 
-  const id = await postDraft();
-  if (!id) {
-    editor.hidden = true;
-    if (!state.classList.contains("is-error")) {
-      say("Something went wrong. Try again.");
-    }
+  showAtGateSignedIn(
+    { kind: "shelf", rows: [], message: "This library has no scroll." },
+    "Your library is ready.",
+  );
+  beginCabinGuide(keys.publicId);
+}
+
+let guidePublicId = "";
+let guideStep = 0;
+let guideOpenedFriends = false;
+
+/**
+ * Shows the cabin tour at its first step.
+ *
+ * `publicId` is the new library. Returns nothing. Shows the cabin tour at its first step.
+ */
+function openCabinGuide(publicId: string): void {
+  guidePublicId = publicId;
+  guideStep = 0;
+  paintCabinGuide();
+  cabinGuide.hidden = false;
+}
+
+/**
+ * Paints the current step. The last step says Done.
+ *
+ * Takes no parameters. Returns nothing. Paints the current step. The last step says Done.
+ */
+function paintCabinGuide(): void {
+  const view = guideView(guideStep);
+  guideStepText.textContent = view.title;
+  // The last step's button says Done; earlier steps say Next.
+  guideCount.textContent = view.count;
+  guideBody.textContent = view.body;
+  guideNext.textContent = view.nextLabel;
+  showGuidePlace(view.place);
+}
+
+/**
+ * Opens the friends list on that step, and walks the view to the place.
+ *
+ * `place` is the tour stop. Returns nothing. Opens the friends list on that step, and walks the
+ * view to the place.
+ */
+function showGuidePlace(place: GuidePlace): void {
+  if (place === "friends") {
+    friendsPanel.hidden = false;
+    friendsOpen.setAttribute("aria-expanded", "true");
+    guideOpenedFriends = true;
+  } else if (guideOpenedFriends) {
+    friendsPanel.hidden = true;
+    friendsOpen.setAttribute("aria-expanded", "false");
+    guideOpenedFriends = false;
+  }
+
+  // Close the friends list when the tour leaves that step, if the tour opened it.
+
+  void hall.showGuide(place);
+}
+
+/**
+ * Shows the tour once for a new library and remembers it as done, so a later visit does not
+ * show it again.
+ *
+ * `publicId` is the new library. Returns nothing. Shows the tour once and remembers it as done,
+ * so a later visit does not show it again.
+ */
+function beginCabinGuide(publicId: string): void {
+  markGuideDone(localStorage, publicId);
+  openCabinGuide(publicId);
+  // Remember the tour as done before it is shown, so a reload does not start it again.
+}
+
+/**
+ * Closes the tour. Skip and Done both end here, and the library is already remembered as done.
+ *
+ * Takes no parameters. Returns nothing. Closes the tour. Skip and Done both end here, and the
+ * library is already remembered as done.
+ */
+function finishCabinGuide(): void {
+  if (guidePublicId) {
+    markGuideDone(localStorage, guidePublicId);
+  }
+
+  // Skip and Done both close the friends list if the tour opened it.
+
+  if (guideOpenedFriends) {
+    friendsPanel.hidden = true;
+    friendsOpen.setAttribute("aria-expanded", "false");
+    guideOpenedFriends = false;
+  }
+
+  hall.cancelGuide();
+  cabinGuide.hidden = true;
+}
+
+/**
+ * Moves to the next step, or closes the tour on the last one.
+ *
+ * Takes no parameters. Returns nothing. Moves to the next step, or closes the tour on the last
+ * one.
+ */
+function advanceCabinGuide(): void {
+  if (guideView(guideStep).last) {
+    finishCabinGuide();
     return;
   }
 
-  showAtGateSignedIn(
-    { kind: "desk", draftId: id },
-    "Your library is ready.",
-  );
+  guideStep += 1;
+  paintCabinGuide();
 }
 
 /**
  * Creates an empty scroll, opens it for writing, and refreshes the shelf behind it.
+ * Clears the empty-shelf line, because a scroll is on the table now.
+ *
+ * Takes no parameters. Returns nothing. Creates an empty scroll, opens it for writing, and
+ * refreshes the shelf behind it. Clears the empty-shelf line, because a scroll is on the table
+ * now.
  */
 async function startFromOutline(): Promise<void> {
   if (moving) {
@@ -3328,6 +3961,7 @@ async function startFromOutline(): Promise<void> {
 
     window.location.hash = id;
     applyBook(emptyBook());
+    // Paint a blank book before the hall lays the new scroll on the table.
     gate.hidden = true;
     tableSealed = false;
     sealStep = "";
@@ -3344,6 +3978,7 @@ async function startFromOutline(): Promise<void> {
     }
 
     syncBar();
+    say("");
     focusWriting();
   } finally {
     moving = false;
@@ -3352,6 +3987,9 @@ async function startFromOutline(): Promise<void> {
 
 /**
  * Deletes the open draft, leaves the page if it is open, and repaints the shelf.
+ *
+ * Takes no parameters. Returns nothing. Deletes the open draft, leaves the page if it is open,
+ * and repaints the shelf. A move already running is ignored.
  */
 async function deleteOpenScroll(): Promise<void> {
   if (moving) {
@@ -3387,6 +4025,8 @@ async function deleteOpenScroll(): Promise<void> {
     if (hall.view() === "page") {
       await hall.leavePage();
     }
+
+    // Leave the open page before the shelf is painted again.
     const listed = await fetch("/drafts", {
       credentials: "same-origin",
       headers: { Accept: "application/json" },
@@ -3408,6 +4048,9 @@ async function deleteOpenScroll(): Promise<void> {
 /**
  * Removes the session entries this desk owns. Storage that a private window refuses is
  * ignored.
+ *
+ * Takes no parameters. Returns nothing. Removes the session entries this desk owns. Storage
+ * that a private window refuses is ignored.
  */
 function clearSessionCache(): void {
   try {
@@ -3430,12 +4073,16 @@ function clearSessionCache(): void {
 /**
  * Drops the in-memory library, the stored key, the shelf, and the server session. The local
  * cabin is already clear if the sign-out request fails.
+ *
+ * Takes no parameters. Returns nothing. Drops the in-memory library, the stored key, the shelf,
+ * and the server session. The local cabin is already clear if the sign-out request fails.
  */
 async function forgetCabin(): Promise<void> {
   identityKeys = null;
   sessionBackup = null;
   sessionPhrase = "";
   pendingGateEnter = null;
+  phraseRequired = false;
   heldScroll = null;
   heldLetter = null;
   arrivalId = "";
@@ -3469,10 +4116,14 @@ async function forgetCabin(): Promise<void> {
   if (window.location.hash.length > 1) {
     window.history.replaceState(null, "", window.location.pathname + window.location.search);
   }
+  // Drop the draft hash so the next visit does not try to open a scroll from the old cabin.
 }
 
 /**
  * Forgets this cabin and returns to the signed-out gate. The passkey stays on the device.
+ *
+ * Takes no parameters. Returns nothing. Forgets this cabin and returns to the signed-out gate.
+ * The passkey stays on the device.
  */
 async function dropSession(): Promise<void> {
   await forgetCabin();
@@ -3481,10 +4132,35 @@ async function dropSession(): Promise<void> {
 }
 
 /**
- * Shows the door for a browser that already has a session, with sign-out available and the
- * door open.
+ * Shows the door for a browser that already has a session. When the key is missing, the door
+ * stays shut and the twelve words are asked for. Otherwise sign-out is available and the door
+ * is open.
+ *
+ * Takes no parameters. Returns nothing. Shows the door for a browser that already has a
+ * session. When the key is missing, the door stays shut and the twelve words are asked for.
+ * Otherwise sign-out is available and the door is open.
  */
-function showSavedSession(): void {
+async function showSavedSession(): Promise<void> {
+  await ensureIdentity();
+  let locked = !identityKeys;
+  if (identityKeys) {
+    const listed = await fetch("/drafts", {
+      credentials: "same-origin",
+      headers: { Accept: "application/json" },
+    });
+    if (listed.ok) {
+      const rows = await listedDrafts(await listed.json());
+      locked = rows?.some((row) => row.locked) ?? false;
+    }
+  }
+
+  if (locked) {
+    showMissingKeyGate(signedInElsewhere);
+    return;
+  }
+
+  // A saved session without the key keeps the door shut.
+
   editor.hidden = true;
   drafts.hidden = true;
   volume.hidden = true;
@@ -3500,7 +4176,6 @@ function showSavedSession(): void {
   openSignIn.hidden = false;
   enterHall.hidden = true;
   wax.hidden = true;
-  copyButton.hidden = true;
   hideSend();
   closePopups();
   pendingGateEnter = null;
@@ -3514,6 +4189,9 @@ function showSavedSession(): void {
 
 /**
  * Loads and paints this library's shelf. A failed request clears the scrolls in the hall.
+ *
+ * Takes no parameters. Returns nothing. Loads and paints this library's shelf. A failed request
+ * clears the scrolls in the hall.
  */
 async function paintOwnedDrafts(): Promise<void> {
   const response = await fetch("/drafts", {
@@ -3532,11 +4210,16 @@ async function paintOwnedDrafts(): Promise<void> {
   }
 
   paintShelves(rows);
+  // A failed list leaves the hall empty rather than showing a stale shelf.
 }
 
 /**
  * Checks for an existing desk session. No session shows the signed-out gate. The shot query
  * paints the shelf in place; any other saved session waits at the door.
+ *
+ * Takes no parameters. Returns nothing. Checks for an existing desk session. No session shows
+ * the signed-out gate. The shot query paints the shelf in place; any other saved session waits
+ * at the door.
  */
 async function startDesk(): Promise<void> {
   const response = await fetch("/desk", {
@@ -3562,43 +4245,70 @@ async function startDesk(): Promise<void> {
     return;
   }
 
-  showSavedSession();
+  // The shot query paints the shelf in place instead of waiting at the door.
+
+  await showSavedSession();
 }
 
 /**
- * Opens the draft named in the hash, or the shelf when the hash is empty. A draft this browser
- * cannot decrypt says the key is elsewhere.
+ * Opens one draft, or the shelf when no id is given. A draft this browser cannot decrypt says
+ * the key is elsewhere. A scripted move that starts while the draft is read leaves the page
+ * alone. True when that draft's words are on the shared page.
+ *
+ * `id` is the draft id, and defaults to the hash. Returns true when that draft's words are on
+ * the shared page. Opens one draft, or the shelf when no id is given. A draft this browser
+ * cannot decrypt says the key is elsewhere. A scripted move that starts while the draft is read
+ * leaves the page alone.
  */
-async function openDesk(): Promise<void> {
-  const existing = draftIdFromHash();
-  if (existing) {
-    const response = await fetch("/drafts/" + existing, { credentials: "same-origin" });
-    if (!response.ok) {
-      editor.hidden = true;
-      volume.hidden = true;
-      say("That scroll is not on this shelf.");
-      return;
-    }
-
-    const loaded = await openStored(await response.json());
-    if (loaded === "locked") {
-      say(signedInElsewhere);
-      return;
-    }
-
-    if (!loaded) {
-      editor.hidden = true;
-      volume.hidden = true;
-      say("Something went wrong. Try again.");
-      return;
-    }
-
-    applyBook(loaded);
-    notice("A new scroll is ready.");
-    return;
+async function openDesk(id = draftIdFromHash()): Promise<boolean> {
+  if (!id) {
+    await loadBookList();
+    return false;
   }
 
-  await loadBookList();
+  const loaded = await readShelfScroll(id);
+  if (!loaded || hall.busy()) {
+    return false;
+  }
+
+  // A scripted move that started while the draft was read leaves the page alone.
+
+  applyBook(loaded);
+  return true;
+}
+
+/**
+ * Fetches one draft and reads its book. A missing scroll, a locked key, or a bad payload is
+ * reported and returns null. Does not change the hash or the page.
+ *
+ * `id` is the draft id. Returns the book, or null when the scroll is missing, locked, or a bad
+ * payload. Reports the failure. Does not change the hash or the page.
+ */
+async function readShelfScroll(id: string): Promise<Book | null> {
+  const response = await fetch("/drafts/" + id, { credentials: "same-origin" });
+  if (!response.ok) {
+    editor.hidden = true;
+    volume.hidden = true;
+    say("That scroll is not on this shelf.");
+    return null;
+  }
+
+  const loaded = await openStored(await response.json());
+  if (loaded === "locked") {
+    say(signedInElsewhere);
+    return null;
+  }
+
+  // The hash and the page stay as they were when this scroll cannot be read.
+
+  if (!loaded) {
+    editor.hidden = true;
+    volume.hidden = true;
+    say("Something went wrong. Try again.");
+    return null;
+  }
+
+  return loaded;
 }
 
 editor.addEventListener("submit", (event) => {
@@ -3750,15 +4460,18 @@ hallBack.addEventListener("click", () => {
 });
 
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && hall.view() === "page") {
-    void hall.leavePage();
+  if (event.key !== "Escape") {
+    return;
   }
-});
 
-revokeButton.addEventListener("click", () => {
-  revokeProof().catch(() => {
-    fail("Something went wrong. Try again.");
-  });
+  if (hall.view() === "page") {
+    void hall.leavePage();
+    return;
+  }
+
+  if (!gate.hidden && !signInPanel.hidden) {
+    showGateChoices();
+  }
 });
 
 signInButton.addEventListener("click", () => {
@@ -3767,10 +4480,28 @@ signInButton.addEventListener("click", () => {
   });
 });
 
+/**
+ * Returns to New Traveler and Sign in, and closes the twelve words.
+ *
+ * Takes no parameters. Returns nothing. Returns to New Traveler and Sign in, and closes the
+ * twelve words.
+ */
+function showGateChoices(): void {
+  signInMore.hidden = true;
+  signInPanel.hidden = true;
+  gateChoices.hidden = false;
+  openSignIn.focus();
+}
+
 openSignIn.addEventListener("click", () => {
   gateChoices.hidden = true;
   signInPanel.hidden = false;
   signInMore.hidden = true;
+  signInButton.focus();
+});
+
+signInBack.addEventListener("click", () => {
+  showGateChoices();
 });
 
 recoverCabin.addEventListener("click", () => {
@@ -3787,6 +4518,14 @@ newDeskButton.addEventListener("click", () => {
   createDesk().catch(() => {
     fail("Something went wrong. Try again.");
   });
+});
+
+guideNext.addEventListener("click", () => {
+  advanceCabinGuide();
+});
+
+guideSkip.addEventListener("click", () => {
+  finishCabinGuide();
 });
 
 signOutButton.addEventListener("click", () => {
@@ -3807,17 +4546,28 @@ deskButton.addEventListener("click", () => {
   });
 });
 
-faceTyped.addEventListener("click", () => {
-  chooseFace("typed");
-});
+/**
+ * Applies the handwriting named on the button under the pointer. The face comes from
+ * that button, so one click cannot step on to a different face.
+ *
+ * `event` is the click. Returns nothing. Applies the handwriting named on the button under the
+ * pointer. The face comes from that button, so one click cannot step on to a different face.
+ */
+function chooseClickedFace(event: Event): void {
+  const target = event.target;
+  if (!(target instanceof Element)) {
+    return;
+  }
 
-faceElegant.addEventListener("click", () => {
-  chooseFace("elegant");
-});
+  const button = target.closest("button");
+  const face = button?.dataset.face;
+  if (face === "typed" || face === "elegant" || face === "medieval") {
+    chooseFace(face);
+  }
+  // The face comes from the clicked button, so one click cannot step to another face.
+}
 
-faceMedieval.addEventListener("click", () => {
-  chooseFace("medieval");
-});
+faceChoices.addEventListener("click", chooseClickedFace);
 
 proofForm.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -3833,6 +4583,9 @@ proofForm.addEventListener("submit", (event) => {
 
 /**
  * Closes the reader back to the book and restores the sheet and side the fold was holding.
+ *
+ * Takes no parameters. Returns nothing. Closes the reader back to the book and restores the
+ * sheet and side the fold was holding.
  */
 function closeReaderToBook(): void {
   cancelAnimation();
@@ -3849,18 +4602,23 @@ function closeReaderToBook(): void {
   press.style.removeProperty("--fold");
   updateSideButton();
   setView("book");
+  // Restore the sheet and side the fold was holding before returning to the book.
   updateFoldButton();
 }
 
 /**
  * Opens the reader from the book without a fold animation, and remembers that this opening
  * started from the book so closing returns there.
+ *
+ * Takes no parameters. Returns nothing. Opens the reader from the book without a fold
+ * animation, and remembers that this opening started from the book so closing returns there.
  */
 function openReaderFromBook(): void {
   cancelAnimation();
   foldOrigin = "book";
   ensureHeld();
   readerVisible = true;
+  // Remember that this opening started from the book, so closing returns there.
   foldProgress = 1;
   setFolding(false);
   setView("reader");
@@ -3920,6 +4678,9 @@ sheetToggle.addEventListener("click", () => {
 
 /**
  * Draws a 16-pixel grid over the sheet. It does nothing unless the sheet is the current view.
+ *
+ * Takes no parameters. Returns nothing. Draws a 16-pixel grid over the sheet. Does nothing
+ * unless the sheet is the current view.
  */
 function showPicaGrid(): void {
   if (view !== "sheet") {
@@ -3931,6 +4692,7 @@ function showPicaGrid(): void {
   picaGrid.setAttribute("viewBox", "0 0 " + String(width) + " " + String(height));
   picaGrid.replaceChildren();
   for (let x = 0; x <= width; x += 16) {
+    // Sixteen pixels is one pica on this sheet.
     const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
     line.setAttribute("x1", String(x));
     line.setAttribute("y1", "0");
@@ -3957,6 +4719,8 @@ function showPicaGrid(): void {
 
 /**
  * Removes the measure grid from the sheet.
+ *
+ * Takes no parameters. Returns nothing. Removes the measure grid from the sheet.
  */
 function hidePicaGrid(): void {
   sheet.classList.remove("is-grid");
@@ -3966,11 +4730,15 @@ function hidePicaGrid(): void {
 /**
  * Reports whether a key landed in a field or a menu, so shortcuts do not fire while the reader
  * is typing.
+ *
+ * `target` is the event target. Returns true when a key landed in a field or a menu, so
+ * shortcuts do not fire while the reader is typing. Does not change the page.
  */
 function typingTarget(target: EventTarget | null): boolean {
   return target instanceof HTMLInputElement
     || target instanceof HTMLTextAreaElement
     || target instanceof HTMLSelectElement;
+  // Shortcuts must not fire while the reader is typing in a field or a menu.
 }
 
 document.addEventListener("keydown", (event) => {
@@ -4032,9 +4800,13 @@ bindScrub(foldButton, true);
 /**
  * Reports whether a pointer landed on a control or the proof, which should keep its own
  * behavior instead of dragging the book.
+ *
+ * `target` is the event target. Returns true when a pointer landed on a control or the proof,
+ * which should keep its own behavior instead of dragging the book. Does not change the page.
  */
 function controlTarget(target: EventTarget | null): boolean {
   return target instanceof Element && Boolean(target.closest("input, textarea, select, button, a, label, #proof"));
+  // A control or the proof keeps its own click instead of dragging the book.
 }
 
 volumeFrame.addEventListener("dblclick", (event) => {
@@ -4117,6 +4889,9 @@ volumeFrame.addEventListener("pointermove", (event) => {
 
 /**
  * Ends a drag of the book. A click that never moved, on the closed cover, opens the book.
+ *
+ * `event` is the pointer release. Returns nothing. Ends a drag of the book. A click that never
+ * moved, on the closed cover, opens the book.
  */
 function endDrag(event: PointerEvent): void {
   if (!drag || event.pointerId !== drag.id) {
@@ -4129,6 +4904,7 @@ function endDrag(event: PointerEvent): void {
   if (!moved && view === "closed" && event.target instanceof Element && event.target.closest("#closed-board")) {
     setView("book");
   }
+  // A click that never moved, on the closed cover, opens the book.
 }
 
 volumeFrame.addEventListener("pointerup", endDrag);
@@ -4158,6 +4934,9 @@ let coinDrag: CoinDrag | null = null;
 /**
  * Returns one shared audio context, creating it on first use. Browsers without that API get
  * null.
+ *
+ * Takes no parameters. Returns one shared audio context, creating it on first use. Browsers
+ * without that API get null.
  */
 function audioContext(): AudioContext | null {
   if (typeof window.AudioContext !== "function") {
@@ -4168,11 +4947,16 @@ function audioContext(): AudioContext | null {
     audioCtx = new window.AudioContext();
   }
 
+  // One context is shared so later sounds do not each ask the browser for audio.
+
   return audioCtx;
 }
 
 /**
  * Resumes a suspended audio context, then starts the room ambience when sound is on.
+ *
+ * Takes no parameters. Returns nothing. Resumes a suspended audio context, then starts the room
+ * ambience when sound is on. A blocked context does not stop the picture.
  */
 function resumeAudio(): void {
   const ctx = audioContext();
@@ -4182,6 +4966,9 @@ function resumeAudio(): void {
 
   /**
    * Starts the room ambience once the context can play, and skips it while sound is muted.
+   *
+   * Takes no parameters. Returns nothing. Starts the room ambience once the context can play,
+   * and skips it while sound is muted.
    */
   const begin = (): void => {
     if (soundMuted()) {
@@ -4194,6 +4981,7 @@ function resumeAudio(): void {
     // A blocked context must not stop the picture.
     ctx.resume().then(begin).catch(() => undefined);
     return;
+    // A blocked context must not stop the picture.
   }
 
   begin();
@@ -4201,10 +4989,14 @@ function resumeAudio(): void {
 
 /**
  * Labels the sound button to match whether the room is muted.
+ *
+ * Takes no parameters. Returns nothing. Labels the sound button to match whether the room is
+ * muted.
  */
 function paintSoundToggle(): void {
   const off = soundMuted();
   soundToggle.textContent = off ? "Sound off" : "Sound on";
+  // The label names the current state, and the title names the next action.
   soundToggle.title = off ? "Turn the room sounds on" : "Turn the room sounds off";
 }
 
@@ -4212,6 +5004,10 @@ function paintSoundToggle(): void {
  * Plays a short sound for a hall action. A recording is used when it plays; otherwise the
  * door, clink, steps, stamp, mug, and a noise burst are synthesized. Muted or unready audio
  * does nothing.
+ *
+ * `kind` is the hall action. Returns nothing. Plays a short sound. A recording is used when it
+ * plays; otherwise the door, clink, steps, stamp, mug, and a noise burst are synthesized. Muted
+ * or unready audio does nothing.
  */
 function burst(kind: "rustle" | "quill" | "clink" | "mug" | "stamp" | "wing" | "step" | "crackle" | "coin" | "door"): void {
   const ctx = audioContext();
@@ -4222,6 +5018,8 @@ function burst(kind: "rustle" | "quill" | "clink" | "mug" | "stamp" | "wing" | "
   if ((kind === "quill" || kind === "coin" || kind === "wing" || kind === "step" || kind === "stamp" || kind === "rustle" || kind === "clink") && playFoley(kind)) {
     return;
   }
+
+  // A recording is used when it plays; otherwise the sound is synthesized below.
 
   if (kind === "coin") {
     return;
@@ -4316,6 +5114,9 @@ function burst(kind: "rustle" | "quill" | "clink" | "mug" | "stamp" | "wing" | "
     /**
      * Shapes one gulp of the mug: a little low noise and a falling tone. The drink plays two of
      * these.
+     *
+     * `at` is the audio time and `level` is the gulp loudness. Returns nothing. Shapes one gulp
+     * of the mug: a little low noise and a falling tone. The drink plays two of these.
      */
     const glug = (at: number, level: number): void => {
       const g = ctx.createGain();
@@ -4349,6 +5150,7 @@ function burst(kind: "rustle" | "quill" | "clink" | "mug" | "stamp" | "wing" | "
     };
     glug(now, 0.22);
     glug(now + 0.18, 0.12);
+    // Two gulps: a louder pull, then a softer one.
     return;
   }
 
@@ -4388,6 +5190,9 @@ function burst(kind: "rustle" | "quill" | "clink" | "mug" | "stamp" | "wing" | "
 /**
  * Measures the caret in the paragraph and moves the quill image to that point. The image and
  * the measuring mirror stay hidden.
+ *
+ * Takes no parameters. Returns nothing. Measures the caret in the paragraph and moves the quill
+ * image to that point. The image and the measuring mirror stay hidden.
  */
 function placeQuill(): void {
   quill.hidden = true;
@@ -4395,6 +5200,8 @@ function placeQuill(): void {
   if (paragraphInput.clientWidth === 0) {
     return;
   }
+
+  // A hidden field has no caret box to measure.
 
   const style = window.getComputedStyle(paragraphInput);
   quillMirror.style.fontFamily = style.fontFamily;
@@ -4420,6 +5227,9 @@ function placeQuill(): void {
 /**
  * Gives the paragraph the open book's height and remeasures the quill. A hidden book, or a
  * page being captured, is left alone.
+ *
+ * Takes no parameters. Returns nothing. Gives the paragraph the open book's height and
+ * remeasures the quill. A hidden book, or a page being captured, is left alone.
  */
 function growParagraph(): void {
   if (openBook.hidden || volume.classList.contains("is-capture")) {
@@ -4428,10 +5238,14 @@ function growParagraph(): void {
 
   paragraphInput.style.height = "100%";
   placeQuill();
+  // The paragraph fills the open book, then the quill is measured again.
 }
 
 /**
  * Plays the wing and the hall's raven arrival. Reduced motion resolves without either.
+ *
+ * Takes no parameters. Returns when the arrival finishes. Plays the wing and the hall's raven
+ * arrival. Reduced motion resolves without either.
  */
 function playArrival(): Promise<void> {
   arrival.classList.remove("is-playing", "is-break");
@@ -4442,10 +5256,14 @@ function playArrival(): Promise<void> {
 
   burst("wing");
   return hall.arrive();
+  // Reduced motion skips both the wing and the hall arrival.
 }
 
 /**
  * Plays the wing sound and hands the closed book to the raven.
+ *
+ * Takes no parameters. Returns nothing. Plays the wing sound and hands the closed book to the
+ * raven.
  */
 function flyRaven(): void {
   burst("wing");
@@ -4457,6 +5275,9 @@ function flyRaven(): void {
 
 /**
  * Moves a coin to a point on the table.
+ *
+ * `el` is the coin and `spot` is its table point. Returns nothing. Moves the coin to that
+ * point.
  */
 function placeCoin(el: HTMLElement, spot: Spot): void {
   el.style.transform = "translate(" + spot.x.toFixed(1) + "px, " + spot.y.toFixed(1) + "px)";
@@ -4465,6 +5286,10 @@ function placeCoin(el: HTMLElement, spot: Spot): void {
 /**
  * Clinks and pushes the coins apart when they meet after having been separated. Coins that are
  * already overlapping do not clink again until they part.
+ *
+ * `event` is the pointer that moved a coin. Returns nothing. Clinks and pushes the coins apart
+ * when they meet after having been separated. Coins that are already overlapping do not clink
+ * again until they part.
  */
 function knockCoins(event: PointerEvent): void {
   const ar = coinA.getBoundingClientRect();
@@ -4485,6 +5310,8 @@ function knockCoins(event: PointerEvent): void {
   if (!coinsApart) {
     return;
   }
+
+  // Coins that are already overlapping do not clink again until they part.
 
   coinsApart = false;
   burst("clink");
@@ -4509,6 +5336,9 @@ function knockCoins(event: PointerEvent): void {
 
 /**
  * Drags this coin with the pointer and checks for a clink as it moves.
+ *
+ * `el` is the coin button and `spot` is its table point. Returns nothing. Drags this coin with
+ * the pointer and checks for a clink as it moves.
  */
 function bindCoin(el: HTMLButtonElement, spot: Spot): void {
   el.addEventListener("pointerdown", (event) => {
@@ -4528,6 +5358,7 @@ function bindCoin(el: HTMLButtonElement, spot: Spot): void {
     };
     el.classList.add("is-held");
     el.setPointerCapture(event.pointerId);
+    // Capture keeps the drag even if the pointer leaves the coin.
   });
   el.addEventListener("pointermove", (event) => {
     if (!coinDrag || coinDrag.el !== el || coinDrag.id !== event.pointerId) {
@@ -4541,6 +5372,9 @@ function bindCoin(el: HTMLButtonElement, spot: Spot): void {
   });
   /**
    * Lets go of the coin when that pointer is released or cancelled.
+   *
+   * `event` is the pointer release or cancel. Returns nothing. Lets go of the coin when that
+   * pointer is released or cancelled.
    */
   const end = (event: PointerEvent): void => {
     if (!coinDrag || coinDrag.id !== event.pointerId) {
@@ -4562,6 +5396,9 @@ const twistGlyphs = "abcdefghijklmnopqrstuvwxyz";
 /**
  * Picks a different letter and keeps the original case, so a twisted keystroke is not the
  * character that was typed.
+ *
+ * `ch` is the typed character. Returns a different letter and keeps the original case, so a
+ * twisted keystroke is not the character that was typed. Does not change the page.
  */
 function differentGlyph(ch: string): string {
   const lower = ch.toLowerCase();
@@ -4569,6 +5406,8 @@ function differentGlyph(ch: string): string {
   if (next === lower) {
     next = next === "m" ? "n" : "m";
   }
+
+  // A twisted keystroke must not be the character that was typed.
 
   if (ch !== lower && ch === ch.toUpperCase()) {
     return next.toUpperCase();
@@ -4579,6 +5418,9 @@ function differentGlyph(ch: string): string {
 
 /**
  * Rewrites about two of every five characters as a different letter.
+ *
+ * `text` is the inserted text. Returns a copy with about two of every five characters rewritten
+ * as a different letter. Does not change the page.
  */
 function twistTyped(text: string): string {
   let out = "";
@@ -4588,6 +5430,7 @@ function twistTyped(text: string): string {
     } else {
       out += ch;
     }
+    // About two of every five characters are rewritten.
   }
 
   return out;
@@ -4596,6 +5439,10 @@ function twistTyped(text: string): string {
 /**
  * While the reader is drinking, replaces a plain text insert with twisted letters. An ongoing
  * composition, or any other input, is left alone.
+ *
+ * `event` is the beforeinput event. Returns nothing. While the reader is drinking, replaces a
+ * plain text insert with twisted letters. An ongoing composition, or any other input, is left
+ * alone.
  */
 function onTwist(event: Event): void {
   if (!(event instanceof InputEvent) || event.isComposing || event.inputType !== "insertText" || !event.data) {
@@ -4621,6 +5468,7 @@ function onTwist(event: Event): void {
   event.preventDefault();
   el.setRangeText(next, start, end, "end");
   el.dispatchEvent(new Event("input", { bubbles: true }));
+  // The twisted insert replaces the typed text, then the field reports the change.
 }
 
 paragraphInput.addEventListener("beforeinput", onTwist);
@@ -4658,15 +5506,19 @@ proofLink.addEventListener("copy", () => {
 });
 
 /**
- * Hides the send button and the send panel.
+ * Hides the send panel.
+ *
+ * Takes no parameters. Returns nothing. Hides the send panel.
  */
 function hideSend(): void {
-  sendFriendButton.hidden = true;
   sendPanel.hidden = true;
 }
 
 /**
  * Closes the friends panel and marks its button collapsed.
+ *
+ * Takes no parameters. Returns nothing. Closes the friends panel and marks its button
+ * collapsed.
  */
 function closePopups(): void {
   friendsPanel.hidden = true;
@@ -4675,16 +5527,23 @@ function closePopups(): void {
 
 /**
  * Opens the send panel with the current friend choices and closes the friends list.
+ *
+ * Takes no parameters. Returns nothing. Opens the send panel with the current friend choices
+ * and closes the friends list.
  */
 function showSendStep(): void {
   paintSendChoices();
   friendsPanel.hidden = true;
   sendPanel.hidden = false;
+  // Sending uses the current friend list, so the friends panel is closed first.
 }
 
 /**
  * Rebuilds the send targets and the friend list. The test friend can be chosen but not
  * removed.
+ *
+ * Takes no parameters. Returns nothing. Rebuilds the send targets and the friend list. The test
+ * friend can be chosen but not removed.
  */
 function paintSendChoices(): void {
   friendPicks.replaceChildren();
@@ -4713,6 +5572,7 @@ function paintSendChoices(): void {
     if (isTestFriend(choice, testCabin)) {
       listed.textContent = friendLine(choice);
     } else {
+      // The test friend can be chosen but not removed.
       const remove = document.createElement("button");
       remove.type = "button";
       remove.textContent = friendLine(choice);
@@ -4735,6 +5595,9 @@ onSendRecipients(() => {
 
 /**
  * Deletes the scroll that was just sent, clears it from the desk, and repaints the shelf.
+ *
+ * Takes no parameters. Returns nothing. Deletes the scroll that was just sent, clears it from
+ * the desk, and repaints the shelf.
  */
 async function dropSentDraft(): Promise<void> {
   const id = draftIdFromHash();
@@ -4747,6 +5610,7 @@ async function dropSentDraft(): Promise<void> {
   if (id.length > 0) {
     await fetch("/drafts/" + id, {
       method: "DELETE",
+      // The sent scroll leaves this library; the friend now holds the letter.
       headers: {
         Accept: "application/json",
         "X-Quoin-Request": "1",
@@ -4772,6 +5636,9 @@ async function dropSentDraft(): Promise<void> {
 /**
  * Has the raven carry the sealed scroll to the chosen friend. If the send fails, the scroll
  * stays on the desk.
+ *
+ * Takes no parameters. Returns nothing. Has the raven carry the sealed scroll to the chosen
+ * friend. If the send fails, the scroll stays on the desk.
  */
 async function playSend(): Promise<void> {
   resumeAudio();
@@ -4797,15 +5664,12 @@ async function playSend(): Promise<void> {
     return;
   }
 
+  // A failed send leaves the sealed scroll on the desk.
+
   const carriedName = titleInput.value.trim() || scrollName.value.trim();
   await dropSentDraft();
   notice(deliveryNotice(carriedName));
 }
-
-sendFriendButton.addEventListener("click", () => {
-  resumeAudio();
-  showSendStep();
-});
 
 friendsOpen.addEventListener("click", () => {
   const open = friendsPanel.hidden;
@@ -4822,6 +5686,9 @@ let sessionPhrase = "";
 /**
  * Seals the session backup with the twelve words and, when a passkey secret is present, with
  * that secret too, then stores the blob.
+ *
+ * Takes no parameters. Returns true when the blob was stored. Seals the session backup with the
+ * twelve words and, when a passkey secret is present, with that secret too.
  */
 async function storeBackupBlob(): Promise<boolean> {
   if (!sessionBackup || sessionPhrase.length === 0) {
@@ -4832,10 +5699,14 @@ async function storeBackupBlob(): Promise<boolean> {
   const secret = currentPrf();
   const prfSeal = secret ? await sealWithRaw(sessionBackup, secret) : "";
   return putCipherBlob("/identity/backup", packStoredBackup(phraseSeal, prfSeal));
+  // The passkey seal is stored only when a secret is already in hand.
 }
 
 /**
  * Rewrites the stored backup once a passkey secret exists, so the passkey can open it later.
+ *
+ * Takes no parameters. Returns nothing. Rewrites the stored backup once a passkey secret
+ * exists, so the passkey can open it later.
  */
 async function refreshPrfBackup(): Promise<void> {
   if (!sessionBackup || !currentPrf()) {
@@ -4843,11 +5714,15 @@ async function refreshPrfBackup(): Promise<void> {
   }
 
   await storeBackupBlob();
+  // Rewrite the backup once the passkey secret exists, so the passkey can open it later.
 }
 
 /**
  * Seals a fresh key export, stores it, and shows the twelve words until the reader confirms
  * they are written down.
+ *
+ * Takes no parameters. Returns nothing. Seals a fresh key export, stores it, and shows the
+ * twelve words until the reader confirms they are written down.
  */
 async function offerBackup(): Promise<void> {
   const fresh = takeFreshExport();
@@ -4869,10 +5744,14 @@ async function offerBackup(): Promise<void> {
   backupWords.textContent = sessionPhrase;
   backupPanel.hidden = false;
   say("Write the twelve words down. Quoin never collects them, and they will not be shown again.");
+  // Setup waits here until the reader confirms the words are written down.
   await new Promise<void>((resolve) => {
     /**
      * Hides the twelve words and lets library setup continue after the reader confirms they are
      * written down.
+     *
+     * Takes no parameters. Returns nothing. Hides the twelve words and lets library setup
+     * continue after the reader confirms they are written down.
      */
     const finish = (): void => {
       backupDone.removeEventListener("click", finish);
@@ -4887,6 +5766,9 @@ async function offerBackup(): Promise<void> {
 /**
  * Uses a saved friend's name for a public id, or the id itself when that person is not in the
  * list.
+ *
+ * `publicId` is the library id. Returns a saved friend's name, or the formatted id when that
+ * person is not in the list. Does not change the page.
  */
 function friendName(publicId: string): string {
   const found = sendRecipients().find((person) => barePublicId(person.id) === barePublicId(publicId));
@@ -4896,6 +5778,9 @@ function friendName(publicId: string): string {
 /**
  * Adds a status after a spine's title, and keeps the original title so a later status can
  * replace it.
+ *
+ * `draftId` is the spine and `label` is the status. Returns nothing. Adds the status after the
+ * spine's title, and keeps the original title so a later status can replace it.
  */
 function markShelf(draftId: string, label: string): void {
   const button = document.querySelector<HTMLButtonElement>(".shelf-scroll[data-id='" + draftId + "']");
@@ -4907,12 +5792,17 @@ function markShelf(draftId: string, label: string): void {
     button.dataset.baseLabel = (button.textContent ?? "").replace(/ — With .*$/, "");
   }
 
+  // Keep the original title so a later status can replace the previous one.
+
   const base = button.dataset.baseLabel ?? "";
   button.textContent = label.length > 0 ? base + " — " + label : base;
 }
 
 /**
  * Reads the draft id this tab stored for a letter, or empty when that storage is unavailable.
+ *
+ * `letterId` is the letter. Returns the draft id this tab stored for it, or empty when that
+ * storage is unavailable. Does not change storage.
  */
 function shelfDraftFor(letterId: string): string {
   try {
@@ -4925,6 +5815,9 @@ function shelfDraftFor(letterId: string): string {
 /**
  * Checks for letters, lists ravens that are waiting, and marks the owner's shelf with who is
  * holding each sent scroll.
+ *
+ * Takes no parameters. Returns nothing. Checks for letters, lists ravens that are waiting, and
+ * marks the owner's shelf with who is holding each sent scroll.
  */
 async function watchInbox(): Promise<void> {
   const keys = identityKeys;
@@ -4943,6 +5836,7 @@ async function watchInbox(): Promise<void> {
     } catch {
       return true;
     }
+    // A dismissed arrival stays hidden for this tab; refused storage still shows it.
   });
   arrivalId = waiting[0]?.id ?? "";
   ravenArrival.hidden = waiting.length === 0;
@@ -4992,6 +5886,10 @@ async function watchInbox(): Promise<void> {
 /**
  * Sends the sealed scroll to the chosen friend at the selected read or append permission, and
  * labels the shelf while the raven has it.
+ *
+ * `recipientId` is the chosen friend. Returns true when the letter was sent. Sends the sealed
+ * scroll at the selected read or append permission, and labels the shelf while the raven has
+ * it.
  */
 setAfterSend(async (recipientId) => {
   const keys = identityKeys;
@@ -5022,6 +5920,7 @@ setAfterSend(async (recipientId) => {
       { publicId: resolvedId, publicKey: theirKey },
     ])
     : JSON.parse(lastSeal.envelope);
+  // Wrap the current writing to both libraries when it can be read; otherwise send the stored seal.
   const letterId = await sendLetter(keys, resolvedId, mode as PermissionName, hash, JSON.stringify(wrapped));
   if (!letterId) {
     return false;
@@ -5044,6 +5943,9 @@ setAfterSend(async (recipientId) => {
 
 /**
  * Decrypts the friend list stored for this key. A missing or unreadable list is empty.
+ *
+ * `keys` are this library's keys. Returns the decrypted friend list. A missing or unreadable
+ * list is empty. Does not change the page.
  */
 async function readFriends(keys: IdentityKeys): Promise<FriendRow[]> {
   const stored = await getCipherBlob("/friends");
@@ -5062,10 +5964,14 @@ async function readFriends(keys: IdentityKeys): Promise<FriendRow[]> {
   } catch {
     return [];
   }
+  // A missing or unreadable list is treated as empty.
 }
 
 /**
  * Encrypts the friend list for this library's key and stores it.
+ *
+ * `keys` are this library's keys and `people` is the friend list. Returns true when the
+ * encrypted list was stored.
  */
 async function storeFriends(keys: IdentityKeys, people: FriendRow[]): Promise<boolean> {
   const envelope = await encryptFor(JSON.stringify(people), [{ publicId: keys.publicId, publicKey: keys.encPublicKey }]);
@@ -5074,13 +5980,20 @@ async function storeFriends(keys: IdentityKeys, people: FriendRow[]): Promise<bo
 
 /**
  * Publishes the friend list to the send picker, including the test cabin when one is loaded.
+ *
+ * `people` is the friend list. Returns nothing. Publishes it to the send picker, including the
+ * test cabin when one is loaded.
  */
 function presentFriends(people: FriendRow[]): void {
   setSendRecipients(mergeTestFriend(people, testCabin));
+  // The test cabin is offered when this machine has one, without storing it as a friend.
 }
 
 /**
  * Loads the test cabin and the stored friends for the signed-in key.
+ *
+ * Takes no parameters. Returns nothing. Loads the test cabin and the stored friends for the
+ * signed-in key.
  */
 async function loadFriends(): Promise<void> {
   const keys = identityKeys;
@@ -5090,11 +6003,16 @@ async function loadFriends(): Promise<void> {
 
   testCabin = await loadTestFriend();
   presentFriends(await readFriends(keys));
+  // Load the local test cabin first so it can be merged into the send list.
 }
 
 /**
  * Collects encryption keys for this browser and the other people on the letter, so an update
  * can be read by all of them.
+ *
+ * `letter` is the held letter and `keys` are this browser's keys. Returns encryption keys for
+ * this browser and the other people on the letter, or null when a key cannot be fetched. Does
+ * not send the letter.
  */
 async function readerKeys(
   letter: LetterView,
@@ -5112,6 +6030,8 @@ async function readerKeys(
       return null;
     }
 
+    // Every reader on the letter must be able to open the next update.
+
     readers.push({ publicId: bare, publicKey });
   }
 
@@ -5120,12 +6040,31 @@ async function readerKeys(
 
 /**
  * Looks up a public id, adds that library to the friend list, and stores the list.
+ * A blank field says so and does not ask the server. This library's own id says
+ * so and is not stored as a friend.
+ *
+ * `source` is the id field, defaulting to the friends panel, and `note` is an optional name.
+ * Returns nothing. Looks up the public id, adds that library, and stores the list. A blank
+ * field says so and does not ask the server. This library's own id says so and is not stored as
+ * a friend.
  */
 async function rememberFriend(source: HTMLInputElement = friendIdInput, note: string | null = null): Promise<void> {
   const keys = await ensureIdentity();
   if (!keys) {
     return;
   }
+
+  if (friendIdBlank(source.value)) {
+    say(blankFriendLine());
+    return;
+  }
+
+  if (friendIdSelf(source.value, keys.publicId)) {
+    say(ownFriendLine());
+    return;
+  }
+
+  // This library's own id is not stored as a friend.
 
   const typed = barePublicId(source.value);
   const response = await fetch("/keys/" + encodeURIComponent(typed), { headers: { Accept: "application/json" } });
@@ -5153,6 +6092,9 @@ async function rememberFriend(source: HTMLInputElement = friendIdInput, note: st
 
 /**
  * Removes a friend and stores the list. The test friend is left in place.
+ *
+ * `id` is the friend to remove. Returns nothing. Removes that friend and stores the list. The
+ * test friend is left in place.
  */
 async function forgetFriend(id: string): Promise<void> {
   const keys = identityKeys;
@@ -5163,6 +6105,8 @@ async function forgetFriend(id: string): Promise<void> {
   if (isTestFriend({ id }, testCabin)) {
     return;
   }
+
+  // The test friend stays on the list.
 
   const current = await readFriends(keys);
   const gone = current.find((person) => person.id === barePublicId(id));
@@ -5194,13 +6138,36 @@ restoreKeys.addEventListener("click", () => {
 });
 
 /**
+ * Loads this library's shelf and opens the front door so the traveler can walk in.
+ *
+ * `status` is the status line. Returns nothing. Loads this library's shelf and opens the front
+ * door so the traveler can walk in.
+ */
+async function openDoorOntoShelf(status: string): Promise<void> {
+  const response = await fetch("/drafts", {
+    credentials: "same-origin",
+    headers: { Accept: "application/json" },
+  });
+  const rows = response.ok ? await listedDrafts(await response.json()) : null;
+  const ready = rows ?? [];
+  const shelfMessage = ready.length === 0 ? "This library has no scroll." : "";
+  showAtGateSignedIn({ kind: "shelf", rows: ready, message: shelfMessage }, status);
+  // The door opens onto the shelf that was just loaded.
+}
+
+/**
  * Opens the library backup with the twelve words and saves the keys in this browser. From the
- * gate, it signs in with the passkey first.
+ * signed-out gate, it signs in with the passkey first. A session that is already open skips
+ * that prompt. Once the words unlock the key, the front door opens.
+ *
+ * Takes no parameters. Returns nothing. Opens the library backup with the twelve words and
+ * saves the keys in this browser. From the signed-out gate, it signs in with the passkey first.
+ * A session that is already open skips that prompt. Once the words unlock the key, the front
+ * door opens.
  */
 async function restoreWithWords(): Promise<void> {
   const phrase = restorePhrase.value;
-  const stayingOutside = !gate.hidden;
-  if (stayingOutside) {
+  if (!gate.hidden && signOutButton.hidden) {
     const opened = await signIn();
     if (!opened) {
       return;
@@ -5235,6 +6202,7 @@ async function restoreWithWords(): Promise<void> {
     // status must not stay on that finished sign-in line while this runs.
     say("Opening your scrolls.");
     const opened = await openBackup(stored.phrase, phrase);
+    // Sign-in already finished; this line covers the slower backup open.
     const keys = await identityFromPkcs8(base64UrlDecode(opened.encPkcs8), base64UrlDecode(opened.signPkcs8));
     if (remoteId.length > 0 && keys.publicId !== remoteId) {
       say("These words belong to a different library.");
@@ -5247,6 +6215,11 @@ async function restoreWithWords(): Promise<void> {
     beginInbox();
     await loadFriends();
     restorePhrase.value = "";
+    if (!gate.hidden) {
+      await openDoorOntoShelf("Your scrolls are unlocked on this browser.");
+      return;
+    }
+
     if (!enterHall.hidden && pendingGateEnter?.kind === "shelf") {
       const draftsResponse = await fetch("/drafts", {
         credentials: "same-origin",
@@ -5278,6 +6251,9 @@ unlockPasskey.addEventListener("click", () => {
 /**
  * Opens the backup with the passkey secret and saves the keys here. A library sealed before
  * that secret existed asks for the twelve words.
+ *
+ * Takes no parameters. Returns nothing. Opens the backup with the passkey secret and saves the
+ * keys here. A library sealed before that secret existed asks for the twelve words.
  */
 async function unlockWithPrf(): Promise<void> {
   const remote = await fetch("/identity", {
@@ -5328,6 +6304,8 @@ async function unlockWithPrf(): Promise<void> {
     return;
   }
 
+  // An older backup has no passkey seal, so the twelve words are required.
+
   try {
     const opened = await openWithRaw(stored.prf, secret);
     const keys = await identityFromPkcs8(base64UrlDecode(opened.encPkcs8), base64UrlDecode(opened.signPkcs8));
@@ -5336,6 +6314,11 @@ async function unlockWithPrf(): Promise<void> {
     showPublicId(keys.publicId);
     beginInbox();
     await loadFriends();
+    if (!gate.hidden) {
+      await openDoorOntoShelf("Your scrolls are unlocked on this browser.");
+      return;
+    }
+
     await loadBookList();
     say("Your scrolls are unlocked on this browser.");
   } catch {
@@ -5345,6 +6328,9 @@ async function unlockWithPrf(): Promise<void> {
 
 /**
  * Fetches another library's encryption key so a letter can be sealed for them.
+ *
+ * `publicId` is the other library. Returns that library's encryption key, or null when it
+ * cannot be fetched. Does not seal a letter.
  */
 async function authorKey(publicId: string): Promise<CryptoKey | null> {
   const response = await fetch("/keys/" + encodeURIComponent(publicId), { headers: { Accept: "application/json" } });
@@ -5361,11 +6347,15 @@ async function authorKey(publicId: string): Promise<CryptoKey | null> {
   }
 
   return importEncPublic(base64UrlDecode(enc));
+  // A missing key means a letter cannot be sealed for that library.
 }
 
 /**
  * Reads a title and the first paragraph from a canonical document. Text that is not that
  * document is kept as a body with no title.
+ *
+ * `canonical` is the document text. Returns a title and the first paragraph. Text that is not
+ * that document is kept as a body with no title. Does not change the page.
  */
 function wordsOf(canonical: string): { title: string; body: string } {
   try {
@@ -5390,11 +6380,16 @@ function wordsOf(canonical: string): { title: string; body: string } {
   } catch {
     return { title: "", body: canonical };
   }
+  // Text that is not a document is kept as a body with no title.
 }
 
 /**
  * Decrypts a held letter and its later sections, checks each section hash, and shows the text
  * read-only until an edit is chosen. A section that does not match its seal is marked as such.
+ *
+ * `letter` is the held letter. Returns nothing. Decrypts it and its later sections, checks each
+ * section hash, and shows the text read-only until an edit is chosen. A section that does not
+ * match its seal is marked as such.
  */
 async function openHeld(letter: LetterView): Promise<void> {
   const keys = identityKeys;
@@ -5434,6 +6429,7 @@ async function openHeld(letter: LetterView): Promise<void> {
       if (hash !== section.sectionHash) {
         text = "This part does not match what was sealed.";
       }
+      // A section that does not match its seal is shown as such, not as the friend's words.
     }
 
     additions.push({ author: formatPublicId(section.authorPublicId), text });
@@ -5473,6 +6469,9 @@ async function openHeld(letter: LetterView): Promise<void> {
 /**
  * Brings a waiting letter to the table still sealed. While another scroll is on the table, it
  * asks for that scroll to be stored first.
+ *
+ * `id` is the waiting letter. Returns nothing. Brings it to the table still sealed. While
+ * another scroll is on the table, it asks for that scroll to be stored first.
  */
 async function openArrival(id: string): Promise<void> {
   if (id.length === 0) {
@@ -5483,6 +6482,8 @@ async function openArrival(id: string): Promise<void> {
     notice(arrivalBlockedNotice());
     return;
   }
+
+  // A delivery waits while another scroll is still on the table.
 
   ravenArrival.hidden = true;
   await hall.arrive();
@@ -5514,6 +6515,9 @@ sendBackButton.addEventListener("click", () => {
   /**
    * Sends the open letter on to the friend or back to the owner. Added or edited text is sealed
    * in, and a change to earlier rounds is refused.
+   *
+   * Takes no parameters. Returns nothing. Sends the open letter on to the friend or back to the
+   * owner. Added or edited text is sealed in, and a change to earlier rounds is refused.
    */
   void (async () => {
     const mine = barePublicId(letter.ownerPublicId) === keys.publicId;
@@ -5553,6 +6557,8 @@ sendBackButton.addEventListener("click", () => {
         say("Earlier writing cannot be changed.");
         return;
       }
+
+      // Earlier rounds stay as they were sealed.
 
       ok = await updateLetter(letter.id, {
         holderPublicId: nextHolder,
@@ -5597,27 +6603,6 @@ sendBackButton.addEventListener("click", () => {
 sendFlyButton.addEventListener("click", () => {
   playSend().catch(() => {
     fail("The raven did not leave.");
-  });
-});
-
-copyButton.addEventListener("click", () => {
-  const text = proofLink.value;
-  if (text.length === 0) {
-    return;
-  }
-
-  resumeAudio();
-  if (!navigator.clipboard) {
-    proofLink.focus();
-    proofLink.select();
-    return;
-  }
-
-  navigator.clipboard.writeText(text).then(() => {
-    flyRaven();
-  }).catch(() => {
-    proofLink.focus();
-    proofLink.select();
   });
 });
 

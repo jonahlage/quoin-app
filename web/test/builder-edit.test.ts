@@ -11,6 +11,7 @@ import {
   hitsGizmoHandle,
   nextPickedTile,
   pastePieces,
+  selectedLine,
   selectionEmissive,
   hideBuiltCabin,
   restoreBuiltCabin,
@@ -37,11 +38,17 @@ const log: PlacedPiece = {
   scale: [1, 1, 1],
 };
 
+/**
+ * A new piece and a move land on the half-meter grid.
+ */
 test("a new piece and a move sit on the half-meter grid", () => {
   assert.deepEqual(placePiece("barrel", { x: 1.2, z: -2.4 }).position, [1, 0, -2.5]);
   assert.deepEqual(movePiece(log, { x: 0.2, z: 0.8 }).position, [0, 0, 1]);
 });
 
+/**
+ * With snap off, a place and a move keep the free point, and a piece can turn by 15 degrees.
+ */
 test("grid snap can stay off, and a piece can turn by 15 degrees", () => {
   assert.deepEqual(placePiece("barrel", { x: 1.2, z: -2.4 }, 0, false).position, [1.2, 0, -2.4]);
   assert.deepEqual(movePiece(log, { x: 0.2, z: 0.8 }, false).position, [0.2, log.position[1], 0.8]);
@@ -49,6 +56,9 @@ test("grid snap can stay off, and a piece can turn by 15 degrees", () => {
   assert.ok(Math.abs(turned.rotation[1] - Math.PI / 12) < 0.001);
 });
 
+/**
+ * A placed piece drops onto the shaped ground, keeping its ground point.
+ */
 test("a placed piece drops onto the shaped ground", () => {
   const raised = applyBrush(blankTerrain(), "raise", 0, 0, 2, 1);
   const seated = seatPiece(placePiece("log", { x: 0, z: 0 }), raised);
@@ -57,6 +67,9 @@ test("a placed piece drops onto the shaped ground", () => {
   assert.equal(seated.position[2], 0);
 });
 
+/**
+ * R turns a piece a quarter turn, four turns land back at zero, and Delete drops only that piece.
+ */
 test("R turns a piece a quarter turn and Delete drops only that piece", () => {
   const turned = turnPiece(log);
   assert.ok(Math.abs(turned.rotation[1] - Math.PI / 2) < 0.001);
@@ -66,6 +79,9 @@ test("R turns a piece a quarter turn and Delete drops only that piece", () => {
   assert.equal(removePiece(yard, 5).length, 2);
 });
 
+/**
+ * The move handles snap, drop, turn, and keep a piece a sensible size.
+ */
 test("the move handles snap, drop, turn, and keep a piece a sensible size", () => {
   const moved = pieceFromTransform(
     log,
@@ -75,6 +91,7 @@ test("the move handles snap, drop, turn, and keep a piece a sensible size", () =
     { snap: true, rotationStep: 0, dropY: 0.4 },
   );
   assert.deepEqual(moved.position, [1, 0.4, 0]);
+  // A small yaw with a quarter-turn step snaps back to zero.
   const rotated = pieceFromTransform(
     log,
     log.position,
@@ -100,6 +117,9 @@ test("the move handles snap, drop, turn, and keep a piece a sensible size", () =
   assert.match(scene, /pieceFromTransform/);
 });
 
+/**
+ * A lifted piece keeps its height through the handles, undo, redo, copy, and paste. Paste and duplicate do not seat it.
+ */
 test("a lifted piece keeps its height through the handles, undo, and a paste", () => {
   const lifted: PlacedPiece = { ...log, position: [1, 2.5, -2] };
   const moved = pieceFromTransform(
@@ -129,6 +149,7 @@ test("a lifted piece keeps its height through the handles, undo, and a paste", (
   assert.equal(pastePieces([lifted], duplicateStep(true))[0]?.position[1], 2.5);
   assert.equal(copiedPieces([lifted], [0])[0]?.position[1], 2.5);
   const scene = readFileSync(new URL("../src/builder-scene.ts", import.meta.url), "utf8");
+  // Handle commit, paste, and duplicate must not drop a lifted piece onto the ground.
   const commit = scene.slice(scene.indexOf("function commitGizmo"), scene.indexOf("function markDirty"));
   assert.equal(commit.includes("heightAt"), false);
   assert.match(commit, /dropY: null/);
@@ -138,6 +159,9 @@ test("a lifted piece keeps its height through the handles, undo, and a paste", (
   assert.doesNotMatch(duplicate, /seat\(/);
 });
 
+/**
+ * A position off the grid survives undo, redo, copy, and paste.
+ */
 test("a position off the grid survives undo, redo, and paste", () => {
   const odd: PlacedPiece = { ...log, position: [0.13, 1.37, -0.07] };
   const start = { pieces: [odd], terrain: blankTerrain() };
@@ -151,6 +175,9 @@ test("a position off the grid survives undo, redo, and paste", () => {
   assert.deepEqual(copiedPieces([odd], [0])[0]?.position, [0.13, 1.37, -0.07]);
 });
 
+/**
+ * Undo puts the yard back. With no history, undo does nothing.
+ */
 test("undo puts the yard back and does nothing when there is no history", () => {
   const history = remember([], { pieces: [log], terrain: blankTerrain() });
   const restored = undo(history);
@@ -158,6 +185,9 @@ test("undo puts the yard back and does nothing when there is no history", () => 
   assert.deepEqual(undo([]), { history: [], snapshot: null });
 });
 
+/**
+ * Redo puts back the edit that undo removed. A new edit clears redo.
+ */
 test("redo puts back the edit that undo removed, until a new edit", () => {
   const rock: PlacedPiece = { ...log, type: "rock", position: [2, 0, 2] };
   const start = { pieces: [log], terrain: blankTerrain() };
@@ -170,6 +200,7 @@ test("redo puts back the edit that undo removed, until a new edit", () => {
   assert.deepEqual(forward.snapshot?.pieces.map((piece) => piece.type), ["log", "rock"]);
   const again = undoEdit(forward.stack, forward.snapshot ?? edited);
   const fresh = pushEdit(again.stack, again.snapshot ?? start);
+  // A new edit after undo drops the redo stack.
   assert.equal(redoEdit(fresh, edited).snapshot, null);
   const scene = readFileSync(new URL("../src/builder-scene.ts", import.meta.url), "utf8");
   const page = readFileSync(new URL("../builder.html", import.meta.url), "utf8");
@@ -180,6 +211,9 @@ test("redo puts back the edit that undo removed, until a new edit", () => {
   assert.match(page, /Ctrl\+Shift\+Z/);
 });
 
+/**
+ * A blank yard is flat, empty, and hides the cabin. Undo brings the old yard back, and redo blanks it again.
+ */
 test("a blank yard is flat and empty, hides the cabin, and undo brings the yard back", () => {
   const raised = applyBrush(blankTerrain(), "water", 1, -1, 2, 1);
   const tree: PlacedPiece = { ...log, type: "tree", position: [2, 0, 2] };
@@ -201,6 +235,9 @@ test("a blank yard is flat and empty, hides the cabin, and undo brings the yard 
   assert.deepEqual(forward.snapshot?.pieces, []);
 });
 
+/**
+ * Clear by kind or pack drops only those pieces. Kept pieces are copies, not the original objects.
+ */
 test("clear by kind or pack drops only those pieces", () => {
   const yard = [
     placePiece("tree", { x: 0, z: 0 }),
@@ -225,6 +262,9 @@ test("clear by kind or pack drops only those pieces", () => {
   assert.deepEqual(kept[0], yard[1]);
 });
 
+/**
+ * The builder page tells you how to move, turn, delete, and undo, and the scene uses those edits.
+ */
 test("the builder page tells you how to move, turn, delete, and undo", () => {
   const page = readFileSync(new URL("../builder.html", import.meta.url), "utf8");
   const scene = readFileSync(new URL("../src/builder-scene.ts", import.meta.url), "utf8");
@@ -248,12 +288,16 @@ test("the builder page tells you how to move, turn, delete, and undo", () => {
   assert.doesNotMatch(scene, /function moveSelection/);
 });
 
+/**
+ * Hiding the cabin keeps the pieces and the ground. Undo brings the cabin back. Restore shows the cabin again.
+ */
 test("hiding the cabin keeps the pieces and the ground, and undo brings the cabin back", () => {
   const raised = applyBrush(blankTerrain(), "water", 1, -1, 2, 1);
   const start = { pieces: [log], terrain: raised, cabin: true };
   const stack = pushEdit(emptyStack(), start);
   const hidden = hideBuiltCabin(start);
   assert.equal(hidden.cabin, false);
+  // Hide copies the pieces and the ground so a later edit cannot change the saved snapshot.
   assert.notEqual(hidden.pieces[0], log);
   assert.deepEqual(hidden.pieces, [log]);
   assert.notEqual(hidden.terrain, raised);
@@ -271,12 +315,18 @@ test("hiding the cabin keeps the pieces and the ground, and undo brings the cabi
   assert.notEqual(restored.pieces[0], hidden.pieces[0]);
 });
 
+/**
+ * A click on the cabin selects the whole cabin. A placed piece under the pointer wins, and empty ground is ground.
+ */
 test("a click on the cabin selects the whole cabin, and a placed piece wins", () => {
   assert.equal(builderClickTarget(-1, true), "cabin");
   assert.equal(builderClickTarget(2, true), "piece");
   assert.equal(builderClickTarget(-1, false), "ground");
 });
 
+/**
+ * The gizmo axis lines and the drag plane do not swallow a yard click. A mesh handle still counts as the gizmo.
+ */
 test("the gizmo axis lines do not swallow a yard click", () => {
   assert.equal(hitsGizmoHandle([]), false);
   assert.equal(hitsGizmoHandle([{ tag: "helper", type: "Line" }]), false);
@@ -292,6 +342,9 @@ test("the gizmo axis lines do not swallow a yard click", () => {
   assert.match(gizmo, /hitsGizmoHandle/);
 });
 
+/**
+ * A picked tile places on the next click, even on a piece or the cabin. With no pick, a click selects or clears.
+ */
 test("a picked tile places on the next click, and empty ground clears the selection", () => {
   assert.equal(builderClickAction(true, 4, true), "place");
   assert.equal(builderClickAction(true, -1, true), "place");
@@ -301,12 +354,31 @@ test("a picked tile places on the next click, and empty ground clears the select
   assert.equal(builderClickAction(false, -1, false), "clear");
 });
 
+/**
+ * Selecting a piece says which, including a count when several are selected, and clearing the selection.
+ */
+test("selecting a piece says which", () => {
+  assert.equal(selectedLine(1, "Barrel"), "Barrel selected.");
+  assert.equal(selectedLine(1, null), "1 piece selected.");
+  assert.equal(selectedLine(3, null), "3 pieces selected.");
+  assert.equal(selectedLine(0, null), "Selection cleared.");
+  const scene = readFileSync(new URL("../src/builder-scene.ts", import.meta.url), "utf8");
+  const select = scene.slice(scene.indexOf('action === "select-piece"'), scene.indexOf('action === "select-cabin"'));
+  assert.match(select, /selectedLine\(/);
+});
+
+/**
+ * Clicking a tile picks it. Clicking a different tile switches the pick. Clicking the picked tile again clears it.
+ */
 test("clicking the picked tile again clears the pick", () => {
   assert.equal(nextPickedTile(null, "log"), "log");
   assert.equal(nextPickedTile("log", "rock"), "rock");
   assert.equal(nextPickedTile("log", "log"), null);
 });
 
+/**
+ * A selected piece gains a warm glow that clears when it is not selected. A pale piece stays pale.
+ */
 test("a selected piece gains a warm glow that clears when it is not selected", () => {
   assert.equal(selectionEmissive(0x112233, false), 0x112233);
   assert.equal(selectionEmissive(0, true), 0x3a2818);
@@ -320,6 +392,9 @@ test("a selected piece gains a warm glow that clears when it is not selected", (
   assert.match(css, /#builder-pieces button\.is-pressed\s*\{[^}]*translateY/);
 });
 
+/**
+ * Copy keeps the selection and copies the pieces. Paste steps aside by the duplicate offset and leaves the copies in place.
+ */
 test("copy keeps the selection and paste steps aside by the duplicate offset", () => {
   const rock: PlacedPiece = { ...log, type: "rock", position: [2, 0, 2] };
   const copied = copiedPieces([log, rock], [0, 5, 1]);
@@ -340,10 +415,14 @@ test("copy keeps the selection and paste steps aside by the duplicate offset", (
   assert.deepEqual(pastePieces([], duplicateStep(true)), []);
 });
 
+/**
+ * Ctrl+C copies and Ctrl+V pastes one undo step. Typing in a field is left alone.
+ */
 test("Ctrl+C copies and Ctrl+V pastes one undo step, and typing is left alone", () => {
   const scene = readFileSync(new URL("../src/builder-scene.ts", import.meta.url), "utf8");
   const page = readFileSync(new URL("../builder.html", import.meta.url), "utf8");
   const keys = scene.slice(scene.indexOf('addEventListener("keydown"'), scene.indexOf('addEventListener("keyup"'));
+  // The input guard must run before copy and paste, so typing is not treated as a yard edit.
   const guard = keys.indexOf("HTMLInputElement");
   const copy = keys.indexOf('event.code === "KeyC"');
   const paste = keys.indexOf('event.code === "KeyV"');
@@ -362,6 +441,9 @@ test("Ctrl+C copies and Ctrl+V pastes one undo step, and typing is left alone", 
   assert.match(page, /Ctrl\+V pastes/);
 });
 
+/**
+ * The yard click places one picked piece, or selects. Empty ground does not move a piece.
+ */
 test("the yard click places one picked piece, or selects, and empty ground does not move", () => {
   const scene = readFileSync(new URL("../src/builder-scene.ts", import.meta.url), "utf8");
   const page = readFileSync(new URL("../builder.html", import.meta.url), "utf8");
@@ -373,6 +455,9 @@ test("the yard click places one picked piece, or selects, and empty ground does 
   assert.doesNotMatch(page, /then the ground, to move it/);
 });
 
+/**
+ * Remove cabin and restore cabin sit at the top of the pieces panel and do not write the yard file.
+ */
 test("remove cabin and restore cabin sit at the top and do not write the yard file", () => {
   const page = readFileSync(new URL("../builder.html", import.meta.url), "utf8");
   const script = readFileSync(new URL("../src/builder.ts", import.meta.url), "utf8");

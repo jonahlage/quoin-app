@@ -11,9 +11,11 @@ namespace Quoin;
 /// </summary>
 public static class DocumentJson
 {
+    /// <summary>Largest document JSON accepted or stored, in UTF-8 bytes.</summary>
     public const int MaxBytes = 64 * 1024;
 
     // Keys sorted, no insignificant whitespace. 0.1 is the shortest decimal.
+    /// <summary>The empty booklet used when a draft has no writing yet.</summary>
     public const string Empty =
         """{"blocks":[],"pageCount":8,"runningHead":"","thicknessMm":0.1,"title":"","version":1}""";
 
@@ -21,6 +23,8 @@ public static class DocumentJson
     /// Lowercase hex SHA-256 of the canonical document. Seal checks the client's
     /// claimed hash against this so a swapped body cannot reuse a hash.
     /// </summary>
+    /// <param name="canonical">The canonical document bytes as text.</param>
+    /// <returns>64 lowercase hex characters.</returns>
     public static string ContentHash(string canonical)
     {
         var digest = SHA256.HashData(Encoding.UTF8.GetBytes(canonical));
@@ -30,6 +34,8 @@ public static class DocumentJson
     /// <summary>
     /// Append a JSON string. Other writers use this so envelopes escape quotes the same way a document does.
     /// </summary>
+    /// <param name="sb">The builder receiving the quoted string.</param>
+    /// <param name="value">The raw text to escape.</param>
     public static void AppendQuoted(StringBuilder sb, string value)
     {
         AppendString(sb, value);
@@ -49,6 +55,10 @@ public static class DocumentJson
     /// Accept a document that fits in 64 KiB and is a version-1 booklet of 4, 8,
     /// or 16 pages. Returns the canonical JSON and the title, or fails closed on anything else.
     /// </summary>
+    /// <param name="json">The posted document.</param>
+    /// <param name="canonical">The canonical JSON on success, or an empty string on failure.</param>
+    /// <param name="title">The document title on success, or an empty string on failure.</param>
+    /// <returns>True when the document parses, canonicalizes, and both the input and the output fit in <see cref="MaxBytes"/>.</returns>
     public static bool TryCanonicalize(string json, out string canonical, out string title)
     {
         canonical = "";
@@ -79,6 +89,7 @@ public static class DocumentJson
             return false;
         }
 
+        // Canonical form can grow if escaping expands the text. Recheck the stored size.
         if (Encoding.UTF8.GetByteCount(canonical) > MaxBytes)
         {
             canonical = "";
@@ -93,6 +104,10 @@ public static class DocumentJson
     /// Wrap an id, a title, and an already-canonical document. The document is
     /// appended raw because it is JSON, not a string.
     /// </summary>
+    /// <param name="id">The draft id.</param>
+    /// <param name="title">The document title.</param>
+    /// <param name="documentJson">Canonical document JSON.</param>
+    /// <returns>JSON with id, title, and document.</returns>
     public static string Envelope(string id, string title, string documentJson)
     {
         var sb = new StringBuilder();
@@ -110,6 +125,10 @@ public static class DocumentJson
     /// Build the canonical string from a parsed object. An absent face stays out
     /// of the bytes. "elegant" and "medieval" are kept. Any other face is rejected.
     /// </summary>
+    /// <param name="root">The parsed document root.</param>
+    /// <param name="canonical">The canonical JSON on success.</param>
+    /// <param name="title">The title on success.</param>
+    /// <returns>True when every field and every block is accepted.</returns>
     private static bool TryCompose(JsonElement root, out string canonical, out string title)
     {
         canonical = "";
@@ -206,6 +225,7 @@ public static class DocumentJson
         sb.Append(']');
         if (face is not null)
         {
+            // Face sits between blocks and pageCount so an older document without face keeps its historical bytes.
             sb.Append(",\"face\":");
             AppendString(sb, face);
         }
@@ -227,6 +247,11 @@ public static class DocumentJson
     /// Canonicalize one block. Titles and paragraphs carry text. Figures carry a
     /// caption and one of the named plates. A 65th block, a duplicate id, or an unknown kind fails.
     /// </summary>
+    /// <param name="element">One block object.</param>
+    /// <param name="pageCount">The booklet size, used to bound the page number.</param>
+    /// <param name="ids">Ids already seen in this document. A new id is added on success.</param>
+    /// <param name="written">The canonical block JSON on success.</param>
+    /// <returns>True when the block is a title, paragraph, or figure with the exact key set.</returns>
     private static bool TryBlock(
         JsonElement element,
         int pageCount,
@@ -296,6 +321,12 @@ public static class DocumentJson
     /// <summary>
     /// Read a block id and page. The id must be new in this document and the page must fall inside the booklet.
     /// </summary>
+    /// <param name="props">The block properties.</param>
+    /// <param name="pageCount">The booklet size.</param>
+    /// <param name="ids">Ids already used. The new id is added when it is accepted.</param>
+    /// <param name="id">The block id on success.</param>
+    /// <param name="page">The page number on success.</param>
+    /// <returns>True when the id is well formed, unused, and the page is in range.</returns>
     private static bool TryIdentity(
         Dictionary<string, JsonElement> props,
         int pageCount,
@@ -322,6 +353,8 @@ public static class DocumentJson
     /// <summary>
     /// A block id is "blk_" plus 12 lowercase hex digits, 16 characters in all.
     /// </summary>
+    /// <param name="id">The candidate id.</param>
+    /// <returns>True when the id has that shape.</returns>
     private static bool IsBlockId(string id)
     {
         if (id.Length != 16 || !id.StartsWith("blk_", StringComparison.Ordinal))
@@ -345,6 +378,11 @@ public static class DocumentJson
     /// <summary>
     /// Write a title or paragraph with keys in canonical order.
     /// </summary>
+    /// <param name="kind">title or paragraph.</param>
+    /// <param name="id">The block id.</param>
+    /// <param name="page">The page number.</param>
+    /// <param name="text">The block text.</param>
+    /// <returns>Canonical block JSON.</returns>
     private static string WriteTextBlock(string kind, string id, int page, string text)
     {
         var sb = new StringBuilder();
@@ -363,6 +401,11 @@ public static class DocumentJson
     /// <summary>
     /// Write a figure with keys in canonical order. Kind is fixed in the text because a figure has no other kind.
     /// </summary>
+    /// <param name="caption">The figure caption.</param>
+    /// <param name="id">The block id.</param>
+    /// <param name="page">The page number.</param>
+    /// <param name="plate">One of the named plates.</param>
+    /// <returns>Canonical figure JSON.</returns>
     private static string WriteFigure(string caption, string id, int page, string plate)
     {
         var sb = new StringBuilder();
@@ -381,6 +424,9 @@ public static class DocumentJson
     /// <summary>
     /// Copy an object's properties. A duplicate key fails, so the canonical form cannot pick one and hide the other.
     /// </summary>
+    /// <param name="element">The JSON value, which must be an object.</param>
+    /// <param name="props">The property map on success.</param>
+    /// <returns>True when the value is an object with unique keys.</returns>
     private static bool TryProps(JsonElement element, out Dictionary<string, JsonElement> props)
     {
         props = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
@@ -403,6 +449,9 @@ public static class DocumentJson
     /// <summary>
     /// True when the object has these keys and no others. Extra fields would survive a round trip and change the hash.
     /// </summary>
+    /// <param name="props">The property map.</param>
+    /// <param name="keys">The exact key set.</param>
+    /// <returns>True when the counts match and every named key is present.</returns>
     private static bool HasExactKeys(Dictionary<string, JsonElement> props, params string[] keys)
     {
         if (props.Count != keys.Length)
@@ -424,6 +473,9 @@ public static class DocumentJson
     /// <summary>
     /// Read a non-negative integer written without a sign, a fraction, or a leading zero.
     /// </summary>
+    /// <param name="element">The JSON number.</param>
+    /// <param name="value">The parsed integer on success.</param>
+    /// <returns>True when the raw text is digits only.</returns>
     private static bool TryInt(JsonElement element, out int value)
     {
         value = 0;
@@ -457,6 +509,10 @@ public static class DocumentJson
     /// <summary>
     /// Read a string no longer than <paramref name="max"/> characters. The limit is on the text, not the JSON encoding.
     /// </summary>
+    /// <param name="element">The JSON value.</param>
+    /// <param name="max">The longest accepted character count.</param>
+    /// <param name="text">The string on success, or an empty string on failure.</param>
+    /// <returns>True when the value is a string within the limit.</returns>
     private static bool TryText(JsonElement element, int max, out string text)
     {
         text = "";
@@ -473,6 +529,9 @@ public static class DocumentJson
     /// Paper thickness in millimetres, from 0.08 to 0.30. The canonical text is
     /// the shortest decimal, so 0.30 is stored as 0.3, the same way 0.1 is stored on an empty document.
     /// </summary>
+    /// <param name="element">The thicknessMm value.</param>
+    /// <param name="canonical">The shortest decimal text on success.</param>
+    /// <returns>True when the number is inside the allowed range.</returns>
     private static bool TryThickness(JsonElement element, out string canonical)
     {
         canonical = "";
@@ -493,6 +552,8 @@ public static class DocumentJson
     /// <summary>
     /// Append a quoted JSON string. Control characters become short escapes so the canonical bytes are one line.
     /// </summary>
+    /// <param name="sb">The builder receiving the quoted string.</param>
+    /// <param name="value">The raw text.</param>
     private static void AppendString(StringBuilder sb, string value)
     {
         sb.Append('"');

@@ -17,9 +17,11 @@ const NIGHT = new Color(0.62, 0.55, 0.48);
 const WARM = new Color(0.42, 0.36, 0.3);
 
 /**
- * Turns an unlit basic material into a Lambert material with the same color and map,
- * so the yard lights can shade it. A material that is already lit is returned as it
- * is.
+ * Turn an unlit basic material into a Lambert material the yard lights can shade.
+ *
+ * `material` is the source material. Returns a Lambert copy with the same
+ * color, map, transparency, and side when the source is unlit, or the same
+ * material when it is already lit. Does not change the source material.
  */
 function asLit(material: Material): Material {
   if (material.type !== "MeshBasicMaterial") {
@@ -38,8 +40,12 @@ function asLit(material: Material): Material {
 }
 
 /**
- * Dims a material toward the warm night wood, flattens its shading, and keeps its
- * texture pixelated.
+ * Dim a material toward the warm night wood and keep its texture pixelated.
+ *
+ * `material` is the material to mute. Returns nothing. Color is multiplied
+ * toward night and lerped toward warm wood, emissive is cut, shading is
+ * flattened, and a map uses nearest filtering without mipmaps. Changes the
+ * material in place.
  */
 function muteMaterial(material: Material): void {
   const shaded = material as MeshStandardMaterial;
@@ -64,8 +70,12 @@ function muteMaterial(material: Material): void {
 }
 
 /**
- * Scales a model to the catalog height when one is given, plants its base on the
- * ground, and runs its materials through the yard look. An empty model is left alone.
+ * Scale a model to the catalog height, plant it on the ground, and apply the yard look.
+ *
+ * `root` is the loaded model and `targetHeight` is the catalog height, or
+ * null or undefined to keep the model's own height. Returns nothing. An empty
+ * model is left alone. Unlit materials become Lambert, then every mesh is
+ * muted. Changes the model in place.
  */
 export function settleModel(root: Object3D, targetHeight?: number | null): void {
   root.updateMatrixWorld(true);
@@ -74,6 +84,8 @@ export function settleModel(root: Object3D, targetHeight?: number | null): void 
     return;
   }
   const size = box.getSize(new Vector3());
+  // Scale from the current height so a kit piece matches the catalog, then
+  // measure again before planting the base on the ground.
   if (targetHeight && size.y > 0.0001) {
     root.scale.multiplyScalar(targetHeight / size.y);
     root.updateMatrixWorld(true);

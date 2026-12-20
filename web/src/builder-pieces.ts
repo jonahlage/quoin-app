@@ -13,6 +13,9 @@ import {
   TorusGeometry,
   type Texture,
 } from "three";
+import { makeBookcase } from "./bookcase.ts";
+import { makeCabinFire } from "./cabin-fire.ts";
+import { makeGlassDoors } from "./glass-doors.ts";
 import { makeRoundTable } from "./round-table.ts";
 
 const BUILT_PIECES = [
@@ -29,6 +32,9 @@ const BUILT_PIECES = [
   { id: "path-stone", label: "Path stone", category: "Stone" },
   { id: "chest", label: "Chest", category: "Wood" },
   { id: "table", label: "Table", category: "Wood" },
+  { id: "bookshelf", label: "Bookshelf", category: "Wood" },
+  { id: "fireplace", label: "Fireplace", category: "Stone" },
+  { id: "glass-doors", label: "Glass doors", category: "Wood" },
 ] as const;
 
 const MODEL_PIECES = [
@@ -44,7 +50,7 @@ const MODEL_PIECES = [
   { id: "town-roof", label: "Roof", category: "Wood", model: "fantasy-town/roof.glb" },
   { id: "town-gable", label: "Gable", category: "Wood", model: "fantasy-town/roof-gable.glb" },
   { id: "town-cart", label: "Cart", category: "Wood", model: "fantasy-town/cart.glb" },
-  { id: "town-lantern", label: "Post lantern", category: "Light", model: "fantasy-town/lantern.glb" },
+  { id: "town-lantern", label: "Post lantern", category: "Light", model: "medieval-village/lantern.glb" },
   { id: "town-rock", label: "Large rock", category: "Stone", model: "fantasy-town/rock-large.glb" },
   { id: "town-pebble", label: "Small rock", category: "Stone", model: "fantasy-town/rock-small.glb" },
   { id: "town-boulder", label: "Wide rock", category: "Stone", model: "fantasy-town/rock-wide.glb" },
@@ -121,7 +127,7 @@ const MODEL_PIECES = [
   { id: "twelf-gate", label: "Yard gate", category: "Wood", model: "twelf-campsite/gate.glb" },
   { id: "twelf-wood-pile", label: "Wood pile", category: "Wood", model: "twelf-campsite/wood-pile.glb" },
   { id: "twelf-seat", label: "Log seat", category: "Wood", model: "twelf-campsite/log-seat.glb" },
-  { id: "twelf-lantern", label: "Camp lantern", category: "Light", model: "twelf-campsite/lantern.glb" },
+  { id: "twelf-lantern", label: "Camp lantern", category: "Light", model: "elleta-camp/lantern.glb" },
   { id: "twelf-boulder", label: "Boulder", category: "Stone", model: "twelf-campsite/boulder.glb" },
   { id: "twelf-cliff", label: "Rock cliff", category: "Stone", model: "twelf-campsite/cliff.glb" },
   { id: "twelf-standing", label: "Standing stone", category: "Stone", model: "twelf-campsite/standing-stone.glb" },
@@ -240,7 +246,13 @@ type ModelId = (typeof MODEL_PIECES)[number]["id"];
 const pieceIds = new Set<string>(PIECES.map((piece) => piece.id));
 const modelIds = new Set<string>(MODEL_PIECES.map((piece) => piece.id));
 
-/** The model file and target height for a kit piece. A hand-built piece has no file. */
+/**
+ * The model file and target height for a kit piece.
+ *
+ * `id` is the catalog id. Returns the file and height, with a null height
+ * when the catalog leaves the model's own size. A hand-built piece has no
+ * file, so this returns null. Does not load the file.
+ */
 export function pieceModel(id: string): { file: string; height: number | null } | null {
   const piece = MODEL_PIECES.find((item) => item.id === id);
   if (!piece) {
@@ -254,12 +266,20 @@ export const PIECE_PACKS = ["Cabin", "Town", "Nature", "Survival", "Campsite", "
 const TREE_NAME = /tree|pine|(?:^|[^a-z])fir(?:[^a-z]|$)|birch/i;
 const WALL_NAME = /wall/i;
 
-/** True when a clear choice names this piece: trees, walls, a category, or a pack. */
+/**
+ * Whether a clear choice names this piece.
+ *
+ * `id` is the catalog id and `choice` is trees, walls, a category, or a pack.
+ * Returns true when the piece matches that choice. An unknown id returns
+ * false. Does not remove a piece.
+ */
 export function matchesClear(id: string, choice: string): boolean {
   const piece = PIECES.find((item) => item.id === id);
   if (!piece) {
     return false;
   }
+  // Trees and walls match either the id or the plain label, so a kit piece
+  // named in words still clears with the rest.
   if (choice === "trees") {
     return TREE_NAME.test(piece.id) || TREE_NAME.test(piece.label);
   }
@@ -275,7 +295,12 @@ export function matchesClear(id: string, choice: string): boolean {
   return false;
 }
 
-/** The clear menu: trees, walls, each category, and each pack. */
+/**
+ * The clear menu: trees, walls, each category, and each pack.
+ *
+ * Takes no parameters. Returns the menu rows, with trees and walls first,
+ * then categories in tray order, then packs. Does not clear the yard.
+ */
 export function clearChoices(): { id: string; label: string }[] {
   const kinds = trayGroups(PIECES).map((group) => ({
     id: `category:${group.category}`,
@@ -294,8 +319,10 @@ export function clearChoices(): { id: string; label: string }[] {
 }
 
 /**
- * The pack a piece belongs to, taken from its id prefix. An id with no kit prefix is
- * part of the Cabin set.
+ * The pack a piece belongs to, taken from its id prefix.
+ *
+ * `id` is the catalog id. Returns the pack name. An id with no kit prefix is
+ * part of the Cabin set. Does not look up the catalog row.
  */
 export function piecePack(id: string): (typeof PIECE_PACKS)[number] {
   if (id.startsWith("town-")) {
@@ -323,16 +350,23 @@ export function piecePack(id: string): (typeof PIECE_PACKS)[number] {
 }
 
 /**
- * Puts an id at the front of the recent list, drops the older copy of it, and keeps
- * the list to the limit.
+ * Put an id at the front of the recent list.
+ *
+ * `recent` is the current list, `id` is the piece just used, and `limit` is
+ * how many to keep, defaulting to eight. Returns a new list with that id
+ * first, the older copy dropped, and the rest trimmed to the limit. Does not
+ * change the source list.
  */
 export function pushRecent(recent: readonly string[], id: string, limit = 8): string[] {
   return [id, ...recent.filter((item) => item !== id)].slice(0, limit);
 }
 
 /**
- * Groups pieces by category, in the order those categories first appear, so the tray
- * headings stay stable.
+ * Group pieces by category, in the order those categories first appear.
+ *
+ * `pieces` is the tray list. Returns groups whose headings stay stable
+ * because a later piece joins the group that already opened. Does not change
+ * the source list.
  */
 export function trayGroups<T extends { category: string }>(
   pieces: readonly T[],
@@ -350,8 +384,12 @@ export function trayGroups<T extends { category: string }>(
 }
 
 /**
- * Keeps pieces in the chosen category and pack whose labels contain every search word.
- * An empty search keeps the pieces that already match the category and pack.
+ * Keep pieces in the chosen category and pack whose labels contain every search word.
+ *
+ * `pieces` is the tray list, `query` is the search text, `category` is the
+ * category or `All`, and `pack` is the pack or `All`. Returns the matching
+ * pieces. An empty search keeps the pieces that already match the category
+ * and pack. Does not change the source list.
  */
 export function filterTray<T extends { id?: string; label: string; category: string }>(
   pieces: readonly T[],
@@ -373,27 +411,46 @@ export function filterTray<T extends { id?: string; label: string; category: str
 }
 
 /**
- * True when the id is a kit model rather than a hand-built mesh, so the scene knows to
- * load a file.
+ * Whether the tray should say that nothing matched.
+ *
+ * `count` is how many tiles remain. Returns true when the count is zero or
+ * less. A search, a pack, or a category that hides every tile says so. Does
+ * not change the tray.
+ */
+export function trayMissed(count: number): boolean {
+  return count <= 0;
+}
+
+/**
+ * Whether the id is a kit model rather than a hand-built mesh.
+ *
+ * `id` is a catalog id. Returns true for a kit model, so the scene knows to
+ * load a file. Does not load the file.
  */
 function isModelId(id: PieceId): id is ModelId {
   return modelIds.has(id);
 }
 
 /**
- * True when a string is a piece id the tray knows, so a bad drop or a bad file cannot
- * enter the yard.
+ * Whether a string is a piece id the tray knows.
+ *
+ * `value` is the id from a drop or a file. Returns true when the tray knows
+ * it, so a bad drop or a bad file cannot enter the yard. Does not place a
+ * piece.
  */
 export function isPieceId(value: string): value is PieceId {
   return pieceIds.has(value);
 }
 
-/** Piece ids the yard can hold only once. The table is the cabin's writing desk. */
-const ONE_OF_A_KIND = new Set<string>(["table"]);
+/** Piece ids the yard can hold only once. The table is the writing desk, and the fireplace is the one hearth. */
+const ONE_OF_A_KIND = new Set<string>(["table", "fireplace"]);
 
 /**
- * True when another copy of this piece may be added. A one-of-a-kind piece is
- * refused once the yard already has one, so the table is placed only once.
+ * Whether another copy of this piece may be added.
+ *
+ * `type` is the catalog id and `pieces` is the yard list. Returns true unless
+ * the piece is one of a kind and the yard already has one, so the table and
+ * the fireplace are placed only once. Does not add a piece.
  */
 export function canAddPiece(type: string, pieces: readonly { type: string }[]): boolean {
   if (!ONE_OF_A_KIND.has(type)) {
@@ -403,8 +460,12 @@ export function canAddPiece(type: string, pieces: readonly { type: string }[]): 
 }
 
 /**
- * Keeps the first of each one-of-a-kind piece and drops the later copies. A paste,
- * a duplicate, or a saved file then cannot end with two tables.
+ * Keep the first of each one-of-a-kind piece and drop the later copies.
+ *
+ * `existing` is the yard already placed and `incoming` is the pieces about to
+ * be added. Returns the incoming pieces that may stay. A paste, a duplicate,
+ * or a saved file then cannot end with two tables. Does not change either
+ * source list.
  */
 export function acceptPieces<T extends { type: string }>(
   existing: readonly { type: string }[],
@@ -414,6 +475,7 @@ export function acceptPieces<T extends { type: string }>(
   const kept: T[] = [];
   for (const piece of incoming) {
     if (ONE_OF_A_KIND.has(piece.type)) {
+      // The first copy already in the yard, or earlier in this batch, wins.
       if (held.has(piece.type)) {
         continue;
       }
@@ -433,8 +495,12 @@ export type PieceHooks = {
 };
 
 /**
- * Paints a small texture with hard pixels for the wood maps. Returns nothing when
- * there is no document, and the wood then falls back to a flat color.
+ * Paint a small texture with hard pixels for the wood maps.
+ *
+ * `width` and `height` are the canvas size and `paint` draws the pixels.
+ * Returns the texture, or null when there is no document or no 2d context,
+ * and the wood then falls back to a flat color. Creates a canvas. Does not
+ * attach the texture to a mesh.
  */
 function pixelMap(
   width: number,
@@ -468,8 +534,11 @@ let barkMap: Texture | null | undefined;
 let plankMap: Texture | null | undefined;
 
 /**
- * The bark texture, painted on the first call and reused after that, including when
- * the paint failed.
+ * The bark texture, painted on the first call and reused after that.
+ *
+ * Takes no parameters. Returns the texture, or null when the paint failed.
+ * A later call returns the same result, including a failed paint. Paints
+ * once and keeps the result.
  */
 function bark(): Texture | null {
   if (barkMap !== undefined) {
@@ -488,8 +557,11 @@ function bark(): Texture | null {
 }
 
 /**
- * The plank texture, painted on the first call and reused after that, including when
- * the paint failed.
+ * The plank texture, painted on the first call and reused after that.
+ *
+ * Takes no parameters. Returns the texture, or null when the paint failed.
+ * A later call returns the same result, including a failed paint. Paints
+ * once and keeps the result.
  */
 function plank(): Texture | null {
   if (plankMap !== undefined) {
@@ -509,8 +581,11 @@ function plank(): Texture | null {
 }
 
 /**
- * A Lambert material tinted over the bark map, or a flat color when that map could not
- * be painted.
+ * A Lambert material tinted over the bark map.
+ *
+ * `tint` is the map tint and `bare` is the flat color used when the map
+ * could not be painted. Returns a new material. Does not paint the map
+ * again after the first call.
  */
 function wood(tint: number, bare: number): MeshLambertMaterial {
   const map = bark();
@@ -521,8 +596,11 @@ function wood(tint: number, bare: number): MeshLambertMaterial {
 }
 
 /**
- * A Lambert material tinted over the plank map, or a flat color when that map could
- * not be painted.
+ * A Lambert material tinted over the plank map.
+ *
+ * `tint` is the map tint and `bare` is the flat color used when the map
+ * could not be painted. Returns a new material. Does not paint the map
+ * again after the first call.
  */
 function boards(tint: number, bare: number): MeshLambertMaterial {
   const map = plank();
@@ -532,7 +610,11 @@ function boards(tint: number, bare: number): MeshLambertMaterial {
   return new MeshLambertMaterial({ color: tint, map, flatShading: true });
 }
 
-/** A short log on its side, resting on the ground. */
+/**
+ * A short log on its side, resting on the ground.
+ *
+ * Takes no parameters. Returns the mesh group. Does not add it to a scene.
+ */
 function makeLog(): Group {
   const root = new Group();
   const log = new Mesh(new CylinderGeometry(0.09, 0.1, 1.15, 7), wood(0xfff6ea, 0x8d6242));
@@ -542,7 +624,11 @@ function makeLog(): Group {
   return root;
 }
 
-/** A standing post, thicker at the base. */
+/**
+ * A standing post, thicker at the base.
+ *
+ * Takes no parameters. Returns the mesh group. Does not add it to a scene.
+ */
 function makePost(): Group {
   const root = new Group();
   const post = new Mesh(new CylinderGeometry(0.16, 0.22, 1.8, 8), wood(0xfff6ea, 0x8d6242));
@@ -551,7 +637,11 @@ function makePost(): Group {
   return root;
 }
 
-/** A fence bay made of two posts and two rails. */
+/**
+ * A fence bay made of two posts and two rails.
+ *
+ * Takes no parameters. Returns the mesh group. Does not add it to a scene.
+ */
 function makeRail(): Group {
   const root = new Group();
   const timber = wood(0xfff6ea, 0x8d6242);
@@ -569,7 +659,11 @@ function makeRail(): Group {
   return root;
 }
 
-/** A glowing box hung on the lantern post when the hall lantern is not supplied. */
+/**
+ * A glowing box hung on the lantern post when the hall lantern is not supplied.
+ *
+ * Takes no parameters. Returns the mesh group. Does not add it to a scene.
+ */
 function fallbackLamp(): Group {
   const root = new Group();
   const cage = new Mesh(
@@ -581,8 +675,10 @@ function fallbackLamp(): Group {
 }
 
 /**
- * A post with the hall lantern on top, or the glowing box when that lantern is not
- * supplied.
+ * A post with the trail lantern sitting on top.
+ *
+ * `hooks` may supply the hall lantern. Returns the mesh group, using the
+ * glowing box when that lantern is not supplied. Does not add it to a scene.
  */
 function makeLantern(hooks: PieceHooks): Group {
   const root = new Group();
@@ -595,7 +691,11 @@ function makeLantern(hooks: PieceHooks): Group {
   return root;
 }
 
-/** A low, wide rock sitting on the ground. */
+/**
+ * A low, wide rock sitting on the ground.
+ *
+ * Takes no parameters. Returns the mesh group. Does not add it to a scene.
+ */
 function makeRock(): Group {
   const root = new Group();
   const rock = new Mesh(
@@ -608,7 +708,11 @@ function makeRock(): Group {
   return root;
 }
 
-/** A pine shaped to about six meters, from a trunk and a stack of cones. */
+/**
+ * A pine shaped to about six meters, from a trunk and a stack of cones.
+ *
+ * Takes no parameters. Returns the mesh group. Does not add it to a scene.
+ */
 function makeTree(): Group {
   const h = 6;
   const trunkRadius = Math.max(0.08, h * 0.011);
@@ -641,7 +745,11 @@ function makeTree(): Group {
   return root;
 }
 
-/** A barrel with two metal hoops. */
+/**
+ * A barrel with two metal hoops.
+ *
+ * Takes no parameters. Returns the mesh group. Does not add it to a scene.
+ */
 function makeBarrel(): Group {
   const root = new Group();
   const body = new Mesh(new CylinderGeometry(0.22, 0.24, 0.58, 8), wood(0xfff6ea, 0x8d6242));
@@ -657,7 +765,11 @@ function makeBarrel(): Group {
   return root;
 }
 
-/** A small pile of split sticks. */
+/**
+ * A small pile of split sticks.
+ *
+ * Takes no parameters. Returns the mesh group. Does not add it to a scene.
+ */
 function makeFirewood(): Group {
   const root = new Group();
   const timber = wood(0xfff6ea, 0x8d6242);
@@ -670,7 +782,11 @@ function makeFirewood(): Group {
   return root;
 }
 
-/** A shrub with a few blades of grass around its base. */
+/**
+ * A shrub with a few blades of grass around its base.
+ *
+ * Takes no parameters. Returns the mesh group. Does not add it to a scene.
+ */
 function makeBush(): Group {
   const root = new Group();
   const dark = new MeshLambertMaterial({ color: 0x1a3324, flatShading: true });
@@ -690,7 +806,11 @@ function makeBush(): Group {
   return root;
 }
 
-/** A single wooden tread. */
+/**
+ * A single wooden tread.
+ *
+ * Takes no parameters. Returns the mesh group. Does not add it to a scene.
+ */
 function makeStep(): Group {
   const root = new Group();
   const step = new Mesh(new BoxGeometry(1.6, 0.1, 0.44), boards(0xfff6ea, 0x8d6242));
@@ -699,7 +819,11 @@ function makeStep(): Group {
   return root;
 }
 
-/** A flat stone slab for a path. */
+/**
+ * A flat stone slab for a path.
+ *
+ * Takes no parameters. Returns the mesh group. Does not add it to a scene.
+ */
 function makePathStone(): Group {
   const root = new Group();
   const slab = new Mesh(
@@ -711,7 +835,11 @@ function makePathStone(): Group {
   return root;
 }
 
-/** A wooden chest with a curved lid, iron bands, and a hasp. */
+/**
+ * A wooden chest with a curved lid, iron bands, and a hasp.
+ *
+ * Takes no parameters. Returns the mesh group. Does not add it to a scene.
+ */
 function makeChest(): Group {
   const root = new Group();
   const timber = new MeshLambertMaterial({ color: 0x7a5a44, flatShading: true });
@@ -719,6 +847,8 @@ function makeChest(): Group {
   const chest = new Mesh(new BoxGeometry(0.44, 0.3, 0.64), timber);
   chest.position.y = 0.15;
   root.add(chest);
+  // A half cylinder, laid along the chest and turned so the round face is up.
+  // Scale the curve flat so the lid is a shallow barrel, not a tall half-pipe.
   const lid = new Mesh(new CylinderGeometry(0.22, 0.22, 0.64, 8, 1, false, 0, Math.PI), timber);
   lid.rotation.x = Math.PI / 2;
   lid.rotation.z = Math.PI / 2;
@@ -736,7 +866,11 @@ function makeChest(): Group {
   return root;
 }
 
-/** A plain box that holds a model's place until its file has loaded. */
+/**
+ * A plain box that holds a model's place until its file has loaded.
+ *
+ * Takes no parameters. Returns the mesh group. Does not add it to a scene.
+ */
 function standIn(): Group {
   const root = new Group();
   const mesh = new Mesh(
@@ -749,8 +883,12 @@ function standIn(): Group {
 }
 
 /**
- * Builds a piece mesh. A model piece starts as the stand-in box; the scene swaps in
- * the file when it arrives.
+ * Build a piece mesh.
+ *
+ * `id` is the catalog id and `hooks` may supply the hall lantern, defaulting
+ * to none. Returns a hand-built mesh, or the stand-in box for a model piece.
+ * The scene swaps in the file when it arrives. Does not add the mesh to a
+ * scene.
  */
 export function makePiece(id: PieceId, hooks: PieceHooks = {}): Group {
   if (isModelId(id)) {
@@ -760,8 +898,11 @@ export function makePiece(id: PieceId, hooks: PieceHooks = {}): Group {
 }
 
 /**
- * Builds one hand-made piece. The final branch throws if an id is added to the catalog
- * and left out of this switch.
+ * Build one hand-made piece.
+ *
+ * `id` is a hand-built catalog id and `hooks` may supply the hall lantern.
+ * Returns the mesh group. The final branch throws if an id is added to the
+ * catalog and left out of this switch. Does not add the mesh to a scene.
  */
 function makeBuilt(id: BuiltId, hooks: PieceHooks): Group {
   switch (id) {
@@ -791,6 +932,12 @@ function makeBuilt(id: BuiltId, hooks: PieceHooks): Group {
       return makeChest();
     case "table":
       return makeRoundTable();
+    case "bookshelf":
+      return makeBookcase({ atOrigin: true }).root;
+    case "fireplace":
+      return makeCabinFire().root;
+    case "glass-doors":
+      return makeGlassDoors().root;
     default: {
       const unknown: never = id;
       throw new Error("Unknown piece " + unknown);

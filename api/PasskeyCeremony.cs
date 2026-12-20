@@ -13,6 +13,9 @@ namespace Quoin;
 /// The outcome of a passkey sign-in. Rotation is set when the desk was rotated;
 /// otherwise Error is the code the route returns and Reason is what was logged.
 /// </summary>
+/// <param name="Rotation">The new desk secrets and drafts, or null on failure.</param>
+/// <param name="Error">The error code the route returns. Empty on success.</param>
+/// <param name="Reason">The reason written to the log. Empty on success.</param>
 public sealed record SignInResult(DeskRotation? Rotation, string Error, string Reason);
 
 /// <summary>
@@ -21,7 +24,10 @@ public sealed record SignInResult(DeskRotation? Rotation, string Error, string R
 /// </summary>
 public sealed class PasskeyCeremony
 {
+    /// <summary>Relying party id used when Quoin:PasskeyRpId is missing or blank.</summary>
     public const string DefaultRelyingPartyId = "localhost";
+
+    /// <summary>Origin used when Quoin:PasskeyOrigin is missing or blank.</summary>
     public const string DefaultOrigin = "http://localhost:5173";
 
     private const string AttachKind = "attach";
@@ -32,13 +38,19 @@ public sealed class PasskeyCeremony
     private readonly ILogger<PasskeyCeremony> _logger;
     private readonly Fido2 _fido2;
 
+    /// <summary>The relying party id this process will accept.</summary>
     public string RelyingPartyId { get; }
+
+    /// <summary>The only origin this process will accept on a passkey ceremony.</summary>
     public string Origin { get; }
 
     /// <summary>
     /// Forward to the configuration constructor with no settings, so the relying
     /// party and origin stay on localhost.
     /// </summary>
+    /// <param name="store">The credential store.</param>
+    /// <param name="cache">The in-memory challenge cache.</param>
+    /// <param name="logger">Where registration and sign-in failures are written.</param>
     public PasskeyCeremony(CredentialStore store, CeremonyCache cache, ILogger<PasskeyCeremony> logger)
         : this(store, cache, logger, configuration: null)
     {
@@ -49,6 +61,10 @@ public sealed class PasskeyCeremony
     /// defaults when a setting is missing or blank. The timeout and the clock-skew
     /// allowance are both five minutes, the challenge is 32 bytes, and only this origin is accepted.
     /// </summary>
+    /// <param name="store">The credential store.</param>
+    /// <param name="cache">The in-memory challenge cache.</param>
+    /// <param name="logger">Where registration and sign-in failures are written.</param>
+    /// <param name="configuration">Host configuration, or null to keep the localhost defaults.</param>
     public PasskeyCeremony(
         CredentialStore store,
         CeremonyCache cache,
@@ -74,6 +90,10 @@ public sealed class PasskeyCeremony
     /// <summary>
     /// Return the trimmed value of a setting, or the fallback when it is missing or blank.
     /// </summary>
+    /// <param name="configuration">Host configuration, or null.</param>
+    /// <param name="key">The setting name.</param>
+    /// <param name="fallback">The value used when the setting is missing or blank.</param>
+    /// <returns>The trimmed setting, or the fallback.</returns>
     private static string ReadSetting(IConfiguration? configuration, string key, string fallback)
     {
         var value = configuration?[key];
@@ -85,6 +105,8 @@ public sealed class PasskeyCeremony
     /// key and user verification are required, attestation is not collected, and
     /// the user handle is the owner key hash. A desk that already has a credential gets null.
     /// </summary>
+    /// <param name="ownerKeyHash">The desk hash that will own the new credential.</param>
+    /// <returns>The options JSON for the browser, or null when the desk already has a passkey or the challenge cannot be cached.</returns>
     public string? BeginAttach(string ownerKeyHash)
     {
         if (_store.HasOwner(ownerKeyHash))
@@ -119,6 +141,9 @@ public sealed class PasskeyCeremony
     /// another desk is rejected, as is a credential id already in the store.
     /// When the body will not parse, clientExtensionResults is removed and the read is tried once more.
     /// </summary>
+    /// <param name="ownerKeyHash">The desk hash that started the registration.</param>
+    /// <param name="body">The attestation JSON from the browser.</param>
+    /// <returns>True when the credential was stored on this desk.</returns>
     public async Task<bool> CompleteAttach(string ownerKeyHash, string body)
     {
         var attestation = ReadCredential(body, ReadAttestation, out var extensionProblem);
@@ -179,6 +204,7 @@ public sealed class PasskeyCeremony
     /// chooses the passkey, user verification is required, and the cached options
     /// are not tied to a desk because the credential will name the owner.
     /// </summary>
+    /// <returns>The options JSON for the browser, or null when the challenge cannot be cached.</returns>
     public string? BeginSignIn()
     {
         var options = _fido2.GetAssertionOptions(new GetAssertionOptionsParams
@@ -194,6 +220,8 @@ public sealed class PasskeyCeremony
     /// options, then rotate the desk. An unknown credential, a bad challenge, or
     /// a counter the store rejects comes back as a failure and does not rotate.
     /// </summary>
+    /// <param name="body">The assertion JSON from the browser.</param>
+    /// <returns>A rotation on success, or an error code and a logged reason.</returns>
     public async Task<SignInResult> CompleteSignIn(string body)
     {
         var assertion = ReadCredential(body, ReadAssertion, out var extensionProblem);
@@ -277,6 +305,8 @@ public sealed class PasskeyCeremony
     /// Read the big-endian sign counter at byte 33 of authenticator data.
     /// A buffer shorter than 37 bytes has no counter, so this returns null.
     /// </summary>
+    /// <param name="authenticatorData">The authenticator data from the assertion, or null.</param>
+    /// <returns>The counter, or null when the buffer is too short.</returns>
     internal static uint? ReadSignCount(byte[]? authenticatorData)
     {
         if (authenticatorData is null || authenticatorData.Length < 37)
@@ -291,6 +321,8 @@ public sealed class PasskeyCeremony
     /// Label a Fido2 failure as an origin mismatch, an rpId mismatch, a counter
     /// problem, or a generic Fido2 error, and append the clipped exception text.
     /// </summary>
+    /// <param name="ex">The verification exception.</param>
+    /// <returns>A short reason for the log. The credential id is not included.</returns>
     internal static string DescribeVerification(Exception ex)
     {
         var message = ex.Message ?? "";
@@ -318,6 +350,9 @@ public sealed class PasskeyCeremony
     /// Log the reason and return a sign-in result with no rotation. The error
     /// code defaults to bad_request; an unknown credential passes its own code.
     /// </summary>
+    /// <param name="reason">The reason written to the log.</param>
+    /// <param name="error">The error code the route returns.</param>
+    /// <returns>A failed sign-in result.</returns>
     private SignInResult Fail(string reason, string error = "bad_request")
     {
         _logger.LogWarning("Sign-in failed: {Reason}", reason);
@@ -327,6 +362,8 @@ public sealed class PasskeyCeremony
     /// <summary>
     /// Cut a message at 180 characters so a logged reason stays one field.
     /// </summary>
+    /// <param name="message">The exception text.</param>
+    /// <returns>The same text, or the first 180 characters.</returns>
     private static string Clip(string message)
     {
         return message.Length <= 180 ? message : message[..180];
@@ -336,6 +373,10 @@ public sealed class PasskeyCeremony
     /// Cache the ceremony options under the challenge they carry, and return that
     /// JSON for the browser. Returns null when the challenge is missing or not an accepted shape.
     /// </summary>
+    /// <param name="kind">Attach or sign.</param>
+    /// <param name="optionsJson">The options JSON Fido2 produced.</param>
+    /// <param name="ownerKeyHash">The desk for registration, or null for sign-in.</param>
+    /// <returns>The same options JSON, or null when the challenge cannot be cached.</returns>
     private string? Remember(string kind, string optionsJson, string? ownerKeyHash)
     {
         var challenge = ChallengeFromOptions(optionsJson);
@@ -352,6 +393,8 @@ public sealed class PasskeyCeremony
     /// Read the challenge string out of options JSON this server is about to cache.
     /// Missing, non-text, or unreadable JSON returns null.
     /// </summary>
+    /// <param name="optionsJson">The options JSON.</param>
+    /// <returns>The accepted challenge, or null.</returns>
     private static string? ChallengeFromOptions(string optionsJson)
     {
         try
@@ -375,6 +418,8 @@ public sealed class PasskeyCeremony
     /// Read the challenge the authenticator echoed inside clientDataJSON.
     /// Missing, non-text, or unreadable JSON returns null.
     /// </summary>
+    /// <param name="clientDataJson">The client data bytes from the authenticator.</param>
+    /// <returns>The accepted challenge, or null.</returns>
     private static string? ChallengeFromClientData(byte[] clientDataJson)
     {
         try
@@ -398,6 +443,8 @@ public sealed class PasskeyCeremony
     /// Keep a challenge only when it is 16 to 128 characters of base64url.
     /// Anything else is rejected so it cannot be used as a cache key.
     /// </summary>
+    /// <param name="challenge">The candidate challenge.</param>
+    /// <returns>The same challenge, or null when it is not an accepted shape.</returns>
     private static string? AcceptedChallenge(string? challenge)
     {
         if (challenge is null || challenge.Length is < 16 or > 128)
@@ -424,6 +471,11 @@ public sealed class PasskeyCeremony
     /// Deserialize a WebAuthn response. When the JSON fails, the extension fault
     /// is noted and the parse is retried with clientExtensionResults removed.
     /// </summary>
+    /// <typeparam name="T">The attestation or assertion type.</typeparam>
+    /// <param name="json">The posted body.</param>
+    /// <param name="read">The deserializer for that type.</param>
+    /// <param name="extensionProblem">A clipped parse error when the first read failed, otherwise null.</param>
+    /// <returns>The credential, or null when both reads fail.</returns>
     private static T? ReadCredential<T>(string json, Func<string, T?> read, out string? extensionProblem) where T : class
     {
         extensionProblem = null;
@@ -456,6 +508,9 @@ public sealed class PasskeyCeremony
     /// A clipped parse error, prefixed with the PRF field that was not a JSON
     /// value when that field is what broke the read.
     /// </summary>
+    /// <param name="ex">The parse exception.</param>
+    /// <param name="json">The posted body, used to name a bad PRF field.</param>
+    /// <returns>The clipped reason.</returns>
     private static string ExtensionProblem(JsonException ex, string json)
     {
         var where = ExtensionFault(json);
@@ -467,6 +522,8 @@ public sealed class PasskeyCeremony
     /// Return prf.results.first or prf.results.second when that node is present
     /// and is not a JSON value. An object or an array lands here; a plain value does not.
     /// </summary>
+    /// <param name="json">The posted body.</param>
+    /// <returns>The field name, or null when neither PRF result is a non-value node.</returns>
     private static string? ExtensionFault(string json)
     {
         try
@@ -494,6 +551,8 @@ public sealed class PasskeyCeremony
     /// Remove clientExtensionResults and return the rest of the JSON.
     /// Returns null when the property is absent, the root is not an object, or the text will not parse.
     /// </summary>
+    /// <param name="json">The posted body.</param>
+    /// <returns>The JSON without clientExtensionResults, or null.</returns>
     private static string? WithoutClientExtensions(string json)
     {
         try
@@ -516,6 +575,8 @@ public sealed class PasskeyCeremony
     /// <summary>
     /// Deserialize a registration response into an attestation object.
     /// </summary>
+    /// <param name="json">The attestation JSON.</param>
+    /// <returns>The attestation, or null when the deserializer returns null.</returns>
     private static AuthenticatorAttestationRawResponse? ReadAttestation(string json)
     {
         return JsonSerializer.Deserialize<AuthenticatorAttestationRawResponse>(json);
@@ -524,6 +585,8 @@ public sealed class PasskeyCeremony
     /// <summary>
     /// Deserialize an assertion with the source-generated Fido2 contract.
     /// </summary>
+    /// <param name="json">The assertion JSON.</param>
+    /// <returns>The assertion, or null when the deserializer returns null.</returns>
     private static AuthenticatorAssertionRawResponse? ReadAssertion(string json)
     {
         return JsonSerializer.Deserialize(json, FidoModelSerializerContext.Default.AuthenticatorAssertionRawResponse);
